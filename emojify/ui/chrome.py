@@ -1,0 +1,270 @@
+"""Shared window chrome: frameless rounded card with shadow, custom title bar, switches."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property, Signal
+from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+
+from ..i18n import _
+from . import icons, theme
+from .effects import kwindoweffects, rounded_region, shadow_pixmap
+
+SHADOW = 18
+RADIUS = 14
+
+
+def rgba(col: QColor) -> str:
+    return f"rgba({col.red()},{col.green()},{col.blue()},{col.alphaF():.3f})"
+
+
+def stylesheet(c: theme.Colors) -> str:
+    """Common look for settings-like windows."""
+    field = rgba(c.surface)
+    return f"""
+        QWidget {{ color: {rgba(c.text)}; }}
+        QLabel#muted {{ color: {rgba(c.muted)}; font-size: 9pt; }}
+        QLabel#pageTitle {{ font-size: 15pt; font-weight: 600; }}
+        QLabel#sectionTitle {{ color: {rgba(c.muted)}; font-size: 9pt; font-weight: 600;
+            text-transform: uppercase; letter-spacing: 1px; padding-top: 6px; }}
+        QLabel a {{ color: {rgba(c.accent)}; }}
+        QFrame#card {{ background: {field}; border: 1px solid {rgba(c.border)}; border-radius: 10px; }}
+        QFrame#separator {{ background: {rgba(c.border)}; max-height: 1px; min-height: 1px; border: none; }}
+        QListWidget#nav {{ background: transparent; border: none; outline: none; padding: 2px; }}
+        QListWidget#nav::item {{ padding: 8px 10px; border-radius: 8px; margin: 1px 0; }}
+        QListWidget#nav::item:hover {{ background: {rgba(c.hover)}; }}
+        QListWidget#nav::item:selected {{ background: {rgba(c.selected)}; color: {rgba(c.text)}; }}
+        QListWidget {{ background: transparent; border: none; outline: none; }}
+        QListWidget::item {{ padding: 3px 4px; border-radius: 6px; }}
+        QListWidget::item:hover {{ background: {rgba(c.hover)}; }}
+        QListWidget::item:selected {{ background: {rgba(c.selected)}; color: {rgba(c.text)}; }}
+        QComboBox, QSpinBox, QLineEdit, QPlainTextEdit, QKeySequenceEdit QLineEdit {{
+            background: {rgba(c.window)}; border: 1px solid {rgba(c.border)}; border-radius: 7px;
+            padding: 4px 8px; selection-background-color: {rgba(c.accent)};
+        }}
+        QComboBox, QSpinBox, QLineEdit {{ min-height: 22px; max-height: 30px; }}
+        QComboBox:hover, QSpinBox:hover, QLineEdit:hover, QPlainTextEdit:hover {{ border-color: {rgba(c.muted)}; }}
+        QComboBox:focus, QSpinBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {rgba(c.accent)}; }}
+        QComboBox QAbstractItemView {{ background: {rgba(c.window)}; border: 1px solid {rgba(c.border)};
+            border-radius: 8px; padding: 4px; selection-background-color: {rgba(c.selected)}; outline: none; }}
+        QPushButton {{ background: {rgba(c.hover)}; border: 1px solid {rgba(c.border)}; border-radius: 8px;
+            padding: 6px 16px; }}
+        QPushButton:hover {{ border-color: {rgba(c.muted)}; }}
+        QPushButton:pressed {{ background: {rgba(c.selected)}; }}
+        QPushButton:disabled {{ color: {rgba(c.muted)}; }}
+        QPushButton#primary {{ background: {rgba(c.accent)}; color: {rgba(c.accent_text)}; border: none; }}
+        QPushButton#primary:hover {{ background: {rgba(c.accent.lighter(112))}; }}
+        QPushButton#primary:disabled {{ background: {rgba(c.hover)}; color: {rgba(c.muted)}; }}
+        QPushButton#flat {{ background: transparent; border: none; padding: 4px 10px; color: {rgba(c.muted)}; }}
+        QPushButton#flat:hover {{ color: {rgba(c.text)}; background: {rgba(c.hover)}; }}
+        QToolButton#titleButton {{ border: none; border-radius: 7px; background: transparent; font-size: 13px;
+            color: {rgba(c.muted)}; }}
+        QToolButton#titleButton:hover {{ background: #e5484d; color: white; }}
+        QScrollArea {{ background: transparent; border: none; }}
+        QScrollArea > QWidget > QWidget {{ background: transparent; }}
+        QScrollBar:vertical {{ background: {rgba(c.hover)}; width: 10px; margin: 0; border-radius: 5px; }}
+        QScrollBar::handle:vertical {{ background: {rgba(c.muted)}; border-radius: 5px; min-height: 32px; }}
+        QScrollBar::handle:vertical:hover {{ background: {rgba(c.text)}; }}
+        QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{
+            background: none; height: 0; }}
+        QToolTip {{ background: {rgba(c.window)}; color: {rgba(c.text)}; border: 1px solid {rgba(c.border)};
+            border-radius: 6px; padding: 4px 8px; }}
+    """
+
+
+class CardMixin:
+    """Paints the shadow + rounded translucent card and enables KWin blur."""
+
+    colors: theme.Colors
+
+    def _init_card(self: QWidget) -> None:  # type: ignore[misc]
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+
+    def card_rect(self: QWidget) -> QRect:  # type: ignore[misc]
+        return self.rect().adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
+
+    def paint_card(self: QWidget) -> None:  # type: ignore[misc]
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        card = self.card_rect()
+        p.drawPixmap(0, 0, shadow_pixmap(card.width(), card.height(), SHADOW, RADIUS,
+                                         120 if self.colors.dark else 70, self.devicePixelRatioF()))
+        p.setPen(self.colors.border)
+        p.setBrush(self.colors.window)
+        p.drawRoundedRect(QRectF(card).adjusted(0.5, 0.5, -0.5, -0.5), RADIUS, RADIUS)
+
+    def apply_blur(self: QWidget, enabled: bool) -> None:  # type: ignore[misc]
+        handle = self.windowHandle()
+        if handle is not None and enabled:
+            kwindoweffects.set_blur(handle, True, rounded_region(self.card_rect(), RADIUS))
+
+
+class TitleBar(QWidget):
+    """Icon, title and close button; dragging it moves the window."""
+
+    close_clicked = Signal()
+
+    def __init__(self, title: str, icon: QIcon, parent: QWidget, colors: theme.Colors) -> None:
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 0, 0, 0)
+        lay.setSpacing(8)
+        self.icon = QLabel(self)
+        self.icon.setPixmap(icon.pixmap(QSize(20, 20)))
+        lay.addWidget(self.icon)
+        self.title = QLabel(title, self)
+        self.title.setStyleSheet("font-weight: 600;")
+        lay.addWidget(self.title, 1)
+        self.close_btn = QToolButton(self)
+        self.close_btn.setObjectName("titleButton")
+        self.close_btn.setIcon(icons.icon("close", colors.muted, None, 16))
+        self.close_btn.setToolTip(_("Cerrar"))
+        self.close_btn.setFixedSize(30, 28)
+        self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_btn.clicked.connect(self.close_clicked.emit)
+        lay.addWidget(self.close_btn)
+        self.setFixedHeight(34)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        handle = self.window().windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and handle is not None:
+            handle.startSystemMove()
+
+
+class ResizeGrip(QWidget):
+    """Bar under a text box: dragging it changes the box height."""
+
+    def __init__(self, target: QWidget, colors: theme.Colors, minimum: int = 80, maximum: int = 700) -> None:
+        super().__init__()
+        self.target, self.colors, self.minimum, self.maximum = target, colors, minimum, maximum
+        self.setFixedHeight(12)
+        self.setCursor(Qt.CursorShape.SizeVerCursor)
+        self.setToolTip(_("Arrastra para cambiar el tamaño"))
+        self._start_y = 0.0
+        self._start_h = 0
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._start_y = event.globalPosition().y()
+        self._start_h = self.target.height()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            h = round(self._start_h + event.globalPosition().y() - self._start_y)
+            self.target.setFixedHeight(max(self.minimum, min(self.maximum, h)))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.colors.muted)
+        cx, cy = self.width() / 2, self.height() / 2
+        for dx in (-8, 0, 8):
+            p.drawEllipse(QRectF(cx + dx - 1.6, cy - 1.6, 3.2, 3.2))
+
+
+class Switch(QCheckBox):
+    """iOS/Plasma-like toggle switch drawn with the accent color."""
+
+    def __init__(self, colors: theme.Colors, checked: bool = False) -> None:
+        super().__init__()
+        self.colors = colors
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(40, 22)
+        self._pos = 1.0 if checked else 0.0
+        self.setChecked(checked)
+        self._anim = QPropertyAnimation(self, b"knob", self)
+        self._anim.setDuration(120)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.toggled.connect(self._animate)
+
+    def _animate(self, on: bool) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._pos)
+        self._anim.setEndValue(1.0 if on else 0.0)
+        self._anim.start()
+
+    def _get(self) -> float:
+        return self._pos
+
+    def _set(self, v: float) -> None:
+        self._pos = v
+        self.update()
+
+    knob = Property(float, _get, _set)
+
+    def hitButton(self, pos) -> bool:  # whole widget is clickable
+        return self.rect().contains(pos)
+
+    def sizeHint(self) -> QSize:
+        return QSize(40, 22)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = self.colors
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        off = QColor(c.muted)
+        off.setAlpha(110)
+        on = QColor(c.accent)
+        t = self._pos
+        track = QColor(round(off.red() + (on.red() - off.red()) * t), round(off.green() + (on.green() - off.green()) * t),
+                       round(off.blue() + (on.blue() - off.blue()) * t), round(off.alpha() + (255 - off.alpha()) * t))
+        if not self.isEnabled():
+            track.setAlpha(60)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(track)
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        d = r.height() - 6
+        x = r.left() + 3 + (r.width() - d - 6) * t
+        p.setBrush(QColor("white"))
+        p.drawEllipse(QRectF(x, r.top() + 3, d, d))
+
+
+class CardDialog(CardMixin, QDialog):
+    """Small confirmation dialog with the same look. Returns the clicked button's key."""
+
+    def __init__(self, parent: QWidget, colors: theme.Colors, icon: QIcon, title: str, text: str,
+                 buttons: list[tuple[str, str, bool]]) -> None:
+        super().__init__(parent)
+        self.colors = colors
+        self._init_card()
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.result_key = ""
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(SHADOW + 16, SHADOW + 10, SHADOW + 16, SHADOW + 16)
+        outer.setSpacing(12)
+        bar = TitleBar(title, icon, self, colors)
+        bar.close_clicked.connect(self.reject)
+        outer.addWidget(bar)
+        label = QLabel(text, self)
+        label.setWordWrap(True)
+        label.setMinimumWidth(340)
+        outer.addWidget(label)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        for key, caption, primary in buttons:
+            btn = QPushButton(caption, self)
+            if primary:
+                btn.setObjectName("primary")
+                btn.setDefault(True)
+            btn.clicked.connect(lambda _=False, k=key: self._done(k))
+            row.addWidget(btn)
+        outer.addLayout(row)
+        self.setStyleSheet(stylesheet(colors))
+
+    def _done(self, key: str) -> None:
+        self.result_key = key
+        self.accept()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        self.paint_card()
+
+    @staticmethod
+    def ask(parent: QWidget, colors: theme.Colors, icon: QIcon, title: str, text: str,
+            buttons: list[tuple[str, str, bool]]) -> str:
+        dlg = CardDialog(parent, colors, icon, title, text, buttons)
+        dlg.exec()
+        return dlg.result_key

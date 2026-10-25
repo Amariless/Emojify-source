@@ -1,0 +1,10 @@
+[Unit]
+Description=ydotoold (teclado virtual de Emojify)
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=@YDOTOOLD@
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

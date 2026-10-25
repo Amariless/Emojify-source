@@ -1,0 +1,488 @@
+"""Settings window. Changes are edited on a draft and saved with Aplicar / Aceptar."""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Callable
+
+from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QKeyEvent, QKeySequence, QPaintEvent
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QKeySequenceEdit, QLabel, QListWidget, QListWidgetItem,
+    QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from .. import __version__, builder, config, i18n, kde, paths, state
+from ..i18n import _
+from ..emojidata import TONE_SWATCHES
+from . import icons, theme
+from .chrome import SHADOW, CardDialog, CardMixin, ResizeGrip, Switch, TitleBar, stylesheet
+from .picker import TONE_NAMES
+
+if TYPE_CHECKING:
+    from ..app import EmojifyApp
+
+LANGUAGE_NAMES = {
+    "en": "Inglés", "en-gb": "Inglés (Reino Unido)", "es": "Español", "es-419": "Español (Latinoamérica)",
+    "es-mx": "Español (México)", "pt": "Portugués", "pt-pt": "Portugués (Portugal)", "fr": "Francés",
+    "de": "Alemán", "it": "Italiano", "nl": "Neerlandés", "ca": "Catalán", "gl": "Gallego", "eu": "Euskera",
+    "ru": "Ruso", "uk": "Ucraniano", "pl": "Polaco", "ja": "Japonés", "ko": "Coreano", "zh": "Chino",
+    "zh-hant": "Chino tradicional", "sv": "Sueco", "da": "Danés", "fi": "Finés", "nb": "Noruego",
+    "hu": "Húngaro", "et": "Estonio", "lt": "Lituano", "hi": "Hindi", "bn": "Bengalí", "th": "Tailandés",
+    "ms": "Malayo",
+}
+OPEN_VIEW_LABELS = {"recents": "Recientes", "favorites": "Favoritos", "last_category": "Última categoría vista"}
+POSITION_LABELS = {"tray": "Sobre la bandeja del sistema", "center": "Centrada en la pantalla",
+                   "cursor": "Encima del ratón"}
+THEME_LABELS = {"system": "Seguir el sistema", "light": "Claro", "dark": "Oscuro"}
+METHOD_LABELS = {"paste": "Insertar en la ventana activa", "clipboard": "Solo copiar al portapapeles"}
+PAGES = [("general", "general", "General"), ("insertion", "insertion", "Inserción"),
+         ("window", "window", "Apariencia"), ("system", "system", "Sistema"), ("about", "about", "Acerca de")]
+ICON_AUTHOR_URL = "https://www.flaticon.es/autores/sofyan-rofiq"
+
+
+class SettingsWindow(CardMixin, QWidget):
+    def __init__(self, app: "EmojifyApp") -> None:
+        super().__init__(None)
+        self.app = app
+        self.colors = theme.colors(app.cfg.window.theme, app.cfg.window.blur)
+        self._init_card()
+        self.setWindowTitle(_("Ajustes de Emojify"))
+        self.setWindowIcon(app.icon)
+        self.draft = copy.deepcopy(app.cfg)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(SHADOW + 12, SHADOW + 8, SHADOW + 12, SHADOW + 12)
+        outer.setSpacing(10)
+        self.titlebar = TitleBar(_("Ajustes de Emojify"), app.icon, self, self.colors)
+        self.titlebar.close_clicked.connect(self.close)
+        outer.addWidget(self.titlebar)
+
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        self.nav = QListWidget(self)
+        self.nav.setObjectName("nav")
+        self.nav.setFixedWidth(170)
+        self.nav.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.nav.setIconSize(QSize(18, 18))
+        for _key, icon_name, label in PAGES:
+            self.nav.addItem(QListWidgetItem(icons.icon(icon_name, self.colors.text), "  " + _(label)))
+        body.addWidget(self.nav)
+        self.stack = QStackedWidget(self)
+        body.addWidget(self.stack, 1)
+        outer.addLayout(body, 1)
+
+        sep = QFrame(self)
+        sep.setObjectName("separator")
+        outer.addWidget(sep)
+        bottom = QHBoxLayout()
+        self.status = QLabel("", self)
+        self.status.setObjectName("muted")
+        bottom.addWidget(self.status, 1)
+        self.cancel_btn = QPushButton(_("Cancelar"), self)
+        self.cancel_btn.clicked.connect(self.cancel)
+        self.apply_btn = QPushButton(_("Aplicar"), self)
+        self.apply_btn.clicked.connect(self.apply)
+        self.ok_btn = QPushButton(_("Aceptar"), self)
+        self.ok_btn.setObjectName("primary")
+        self.ok_btn.clicked.connect(self.accept)
+        for b in (self.cancel_btn, self.apply_btn, self.ok_btn):
+            bottom.addWidget(b)
+        outer.addLayout(bottom)
+
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.resize(860, 760)
+        self.setStyleSheet(stylesheet(self.colors))
+        self._discarding = False
+
+    # -- lifecycle ----------------------------------------------------------------
+
+    def load(self) -> None:
+        """(Re)build from the live config, e.g. after edits to config.toml."""
+        self.draft = copy.deepcopy(self.app.cfg)
+        current = kde.get_shortcut()
+        if current and kde.key_text(current[0]) != self.draft.general.shortcut:
+            # Changed in System Settings: KDE wins, mirror it into config.toml.
+            self.app.cfg.general.shortcut = self.draft.general.shortcut = kde.key_text(current[0])
+            self.app._applied["general"]["shortcut"] = self.draft.general.shortcut
+            self.app.save_config()
+        self.colors = theme.colors(self.app.cfg.window.theme, self.app.cfg.window.blur)
+        self.setStyleSheet(stylesheet(self.colors))
+        row = max(self.nav.currentRow(), 0)
+        while self.stack.count():
+            w = self.stack.widget(0)
+            self.stack.removeWidget(w)
+            w.deleteLater()
+        for key, _icon, _label in PAGES:
+            self.stack.addWidget(self._page(key))
+        self.nav.setCurrentRow(row)
+        self.stack.setCurrentIndex(row)
+        self._changed()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.apply_blur(self.app.cfg.window.blur)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        self.paint_card()
+
+    def dirty(self) -> bool:
+        return asdict(self.draft) != asdict(self.app.cfg)
+
+    def _changed(self) -> None:
+        dirty = self.dirty()
+        self.apply_btn.setEnabled(dirty)
+        self.status.setText(_("Hay cambios sin aplicar") if dirty else "")
+
+    def apply(self) -> None:
+        self.draft.validate()
+        cfg = self.app.cfg
+        cfg.general, cfg.insertion, cfg.window, cfg.system = copy.deepcopy(
+            (self.draft.general, self.draft.insertion, self.draft.window, self.draft.system))
+        self.app.save_config()
+        self.colors = theme.colors(cfg.window.theme, cfg.window.blur)
+        self.setStyleSheet(stylesheet(self.colors))
+        self._changed()
+
+    def accept(self) -> None:
+        self.apply()
+        self._discarding = True
+        self.close()
+
+    def cancel(self) -> None:
+        self._discarding = True
+        self.close()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self._discarding and self.dirty():
+            answer = CardDialog.ask(self, self.colors, self.app.icon, _("Cambios sin guardar"),
+                                    _("Hay cambios sin aplicar. ¿Quieres guardarlos antes de cerrar?"),
+                                    [("cancel", _("Seguir editando"), False), ("discard", _("Descartar"), False),
+                                     ("save", _("Guardar"), True)])
+            if answer == "save":
+                self.apply()
+            elif answer != "discard":
+                event.ignore()
+                return
+        self._discarding = False
+        event.accept()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+            return
+        super().keyPressEvent(event)
+
+    # -- page building ------------------------------------------------------------
+
+    def _set(self, section: str, key: str) -> Callable[[object], None]:
+        def apply(value: object) -> None:
+            setattr(getattr(self.draft, section), key, value)
+            self._changed()
+        return apply
+
+    def _reset(self, section: str) -> None:
+        setattr(self.draft, section, getattr(config.Config(), section))
+        index = [k for k, _i, _l in PAGES].index(section)
+        old = self.stack.widget(index)
+        self.stack.insertWidget(index, self._page(section))
+        self.stack.removeWidget(old)
+        old.deleteLater()
+        self.stack.setCurrentIndex(index)
+        self._changed()
+
+    def _page(self, key: str) -> QWidget:
+        title = next(label for k, _i, label in PAGES if k == key)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        head = QHBoxLayout()
+        t = QLabel(title)
+        t.setObjectName("pageTitle")
+        head.addWidget(t, 1)
+        if key != "about":
+            reset = QPushButton(icons.icon("reset", self.colors.muted), " " + _("Restablecer"))
+            reset.setObjectName("flat")
+            reset.setToolTip(_("Volver a los valores por defecto de esta sección (se guarda al aplicar)"))
+            reset.clicked.connect(lambda: self._reset(key))
+            head.addWidget(reset)
+        lay.addLayout(head)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        self._col = QVBoxLayout(content)
+        self._col.setContentsMargins(0, 4, 8, 4)
+        self._col.setSpacing(8)
+        getattr(self, f"_build_{key}")()
+        self._col.addStretch(1)
+        scroll.setWidget(content)
+        lay.addWidget(scroll, 1)
+        return page
+
+    # helpers that add rows to the current page
+
+    def _section(self, text: str) -> None:
+        label = QLabel(text)
+        label.setObjectName("sectionTitle")
+        self._col.addWidget(label)
+        card = QFrame()
+        card.setObjectName("card")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(14, 6, 14, 6)
+        box.setSpacing(0)
+        self._col.addWidget(card)
+        self._card = box
+
+    def _row(self, title: str, widget: QWidget | None, help_text: str = "") -> None:
+        if self._card.count():
+            sep = QFrame()
+            sep.setObjectName("separator")
+            self._card.addWidget(sep)
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 8, 0, 8)
+        texts = QVBoxLayout()
+        texts.setSpacing(1)
+        texts.addWidget(QLabel(title))
+        if help_text:
+            hl = QLabel(help_text)
+            hl.setObjectName("muted")
+            hl.setWordWrap(True)
+            texts.addWidget(hl)
+        h.addLayout(texts, 1)
+        if widget is not None:
+            h.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._card.addWidget(row)
+
+    def _note(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("muted")
+        label.setWordWrap(True)
+        self._card.addWidget(label)
+        return label
+
+    def _switch(self, section: str, key: str) -> Switch:
+        sw = Switch(self.colors, getattr(getattr(self.draft, section), key))
+        sw.toggled.connect(self._set(section, key))
+        return sw
+
+    def _combo(self, options: dict[str, str], section: str, key: str) -> QComboBox:
+        box = QComboBox()
+        for k, label in options.items():
+            box.addItem(_(label), k)
+        box.setCurrentIndex(max(0, box.findData(getattr(getattr(self.draft, section), key))))
+        box.currentIndexChanged.connect(lambda _i: self._set(section, key)(box.currentData()))
+        box.setMinimumWidth(230)
+        box.setFixedHeight(32)
+        return box
+
+    def _spin(self, lo: int, hi: int, section: str, key: str, suffix: str = "") -> QSpinBox:
+        sb = QSpinBox()
+        sb.setRange(lo, hi)
+        sb.setValue(getattr(getattr(self.draft, section), key))
+        sb.setSuffix(suffix)
+        sb.valueChanged.connect(self._set(section, key))
+        sb.setMinimumWidth(110)
+        sb.setFixedHeight(32)
+        return sb
+
+    # pages
+
+    def _build_general(self) -> None:
+        g = self.draft.general
+        self._section(_("Idioma"))
+        ui = QComboBox()
+        ui.addItem(_("Automático (idioma del sistema)"), "")
+        for code, name in i18n.UI_LANGUAGES.items():
+            ui.addItem(name, code)
+        ui.setCurrentIndex(max(0, ui.findData(g.ui_language)))
+        ui.currentIndexChanged.connect(lambda _i: self._set("general", "ui_language")(ui.currentData()))
+        ui.setMinimumWidth(230)
+        ui.setFixedHeight(32)
+        self._row(_("Idioma de la interfaz"), ui, _("Los nombres de los emojis siguen los idiomas de búsqueda."))
+
+        self._section(_("Atajo"))
+        seq = QKeySequenceEdit(QKeySequence(g.shortcut))
+        seq.setMaximumSequenceLength(1)
+        seq.setClearButtonEnabled(True)
+        seq.setMinimumWidth(200)
+        seq.keySequenceChanged.connect(
+            lambda ks: self._set("general", "shortcut")(ks.toString(QKeySequence.SequenceFormat.PortableText)))
+        self._row(_("Atajo global"), seq, _("Si otro programa lo usa, se le quita al aplicar y se avisa."))
+
+        self._section(_("Al abrir"))
+        self._row(_("Mostrar"), self._combo(OPEN_VIEW_LABELS, "general", "open_view"))
+        tone = QComboBox()
+        for i, (sw, name) in enumerate(zip(TONE_SWATCHES, TONE_NAMES)):
+            tone.addItem(f"{sw}  {_(name)}", i)
+        tone.setCurrentIndex(g.skin_tone)
+        tone.currentIndexChanged.connect(lambda i: self._set("general", "skin_tone")(i))
+        tone.setMinimumWidth(230)
+        self._row(_("Tono de piel por defecto"), tone)
+
+        self._section(_("Al elegir un emoji"))
+        self._row(_("Cerrar la ventana"), self._switch("general", "close_on_select"),
+                  _("Desactivado: la ventana sigue abierta y cada emoji que elijas se inserta al instante."))
+        self._row(_("Shift hace lo contrario"), self._switch("general", "shift_inverts"),
+                  _("Shift+Enter o Shift+clic inserta sin cerrar (o cierra, si la ventana no se cierra sola)."))
+
+        self._section(_("Idiomas de búsqueda"))
+        langs = QListWidget()
+        langs.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        langs.setMinimumHeight(170)
+        others = sorted({*builder.DEFAULT_LOCALES, *builder.EMOJIBASE_LOCALES, "pt-pt", "ca", "gl", "eu"}
+                        - set(g.languages), key=lambda c: _(LANGUAGE_NAMES.get(c, c)))
+        for code in [*g.languages, *others]:
+            item = QListWidgetItem(f"{_(LANGUAGE_NAMES.get(code, code))}  ({code})")
+            item.setData(Qt.ItemDataRole.UserRole, code)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsDragEnabled)
+            item.setCheckState(Qt.CheckState.Checked if code in g.languages else Qt.CheckState.Unchecked)
+            langs.addItem(item)
+
+        def langs_changed(*_a: object) -> None:
+            chosen = [langs.item(i).data(Qt.ItemDataRole.UserRole) for i in range(langs.count())
+                      if langs.item(i).checkState() == Qt.CheckState.Checked]
+            if chosen:
+                self._set("general", "languages")(chosen)
+
+        langs.itemChanged.connect(langs_changed)
+        langs.model().rowsMoved.connect(langs_changed)
+        self._card.addWidget(langs)
+        self._note(_("Se busca en todos los marcados a la vez. Arrastra para ordenar: el primero da los nombres. "
+                   "Los idiomas nuevos se descargan solos al aplicar."))
+
+        self._section(_("Historial"))
+        clear = QPushButton(icons.icon("clear", self.colors.text), " " + _("Borrar historial"))
+        clear.clicked.connect(self._clear_history)
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(self._spin(0, 200, "general", "recents_max"))
+        h.addWidget(clear)
+        self._row(_("Recientes a guardar"), row)
+
+    def _build_insertion(self) -> None:
+        i = self.draft.insertion
+        self._section(_("Cómo se inserta"))
+        self._row(_("Método"), self._combo(METHOD_LABELS, "insertion", "method"))
+        self._row(_("Dejar el emoji en el portapapeles"), self._switch("insertion", "keep_in_clipboard"),
+                  _("Desactivado: después de insertar se restaura lo que tenías copiado."))
+        self._row(_("Espera extra antes de pegar"), self._spin(0, 1000, "insertion", "paste_delay_ms", " ms"),
+                  _("0 = inmediato. Súbela solo si una app concreta no recibe el emoji."))
+
+        self._section(_("Terminales"))
+        self._note(_("Clases de ventana que pegan con Ctrl+Shift+V (una por línea)"))
+        terms = QPlainTextEdit("\n".join(i.terminals))
+        terms.setFixedHeight(200)
+        terms.textChanged.connect(lambda: self._set("insertion", "terminals")(
+            [t.strip() for t in terms.toPlainText().splitlines() if t.strip()]))
+        self._card.addWidget(terms)
+        self._card.addWidget(ResizeGrip(terms, self.colors))
+
+        self._section(_("Teclado virtual (ydotoold)"))
+        status = QLabel()
+        test = QPushButton(_("Comprobar"))
+
+        def check() -> None:
+            ok = self.app.inserter.ydotool.available()
+            color = "#3fb950" if ok else "#e5484d"
+            text = _("Funciona") if ok else _("No responde") + ": systemctl --user enable --now ydotool"
+            status.setText(f'<span style="color:{color}">●</span>&nbsp; {text}')
+        test.clicked.connect(check)
+        check()
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(status)
+        h.addWidget(test)
+        self._row(_("Estado"), row)
+
+    def _build_window(self) -> None:
+        self._section(_("Posición"))
+        self._row(_("Dónde aparece"), self._combo(POSITION_LABELS, "window", "position"))
+        self._row(_("Fijar donde la deje"), self._switch("window", "pinned"),
+                  _("Igual que el botón de pin: arrastra la ventana y se abrirá ahí (una posición por pantalla)."))
+        self._row(_("Mostrar en la barra de tareas"), self._switch("window", "show_in_taskbar"),
+                  _("Solo mientras está abierta."))
+        self._section(_("Aspecto"))
+        self._row(_("Tema"), self._combo(THEME_LABELS, "window", "theme"))
+        self._row(_("Tamaño de los emojis"), self._spin(16, 96, "window", "emoji_size", " px"))
+        self._row(_("Columnas"), self._spin(4, 20, "window", "columns"))
+        self._row(_("Filas"), self._spin(2, 15, "window", "rows"))
+        self._row(_("Animaciones"), self._switch("window", "animations"))
+        self._row(_("Fondo translúcido con desenfoque"), self._switch("window", "blur"))
+
+    def _build_system(self) -> None:
+        self._section(_("Sesión"))
+        self._row(_("Iniciar con la sesión"), self._switch("system", "autostart"),
+                  _("Queda residente en segundo plano para abrir al instante."))
+        self._row(_("Icono en la bandeja del sistema"), self._switch("system", "tray_icon"))
+        self._section(_("Datos de emojis"))
+        self._row(_("Buscar datos nuevos"), self._switch("system", "check_updates"), _("Una vez al día, en segundo plano. Un fallo de red no afecta a la app."))
+        db = self.app.db
+        src = db.sources
+        origin = _("copia actualizada") if db.path == paths.USER_EMOJI_FILE else _("datos incluidos con la app")
+        btn = QPushButton(icons.icon("refresh", self.colors.text), " " + _("Actualizar ahora"))
+        self._row(_("Datos instalados"), btn, f"{len(db.emojis)} emojis · Emojibase {src.get('emojibase', '?')} · "
+                                          f"CLDR {src.get('cldr', '?')} · {origin}")
+        status = self._note("")
+
+        def update() -> None:
+            btn.setEnabled(False)
+            status.setText(_("Descargando…"))
+
+            def done(ok: bool, msg: str) -> None:
+                btn.setEnabled(True)
+                status.setText(msg.splitlines()[-1] if msg else (_("Listo") if ok else _("Error")))
+            self.app.run_update(force=False, quiet=True, done=done)
+        btn.clicked.connect(update)
+        self._section(_("Archivos"))
+        open_cfg = QPushButton(icons.icon("open", self.colors.text), " " + _("Abrir"))
+        open_cfg.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.CONFIG_FILE))))
+        self._row(_("config.toml"), open_cfg, str(paths.CONFIG_FILE))
+
+    def _build_about(self) -> None:
+        card = QFrame()
+        card.setObjectName("card")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(20, 20, 20, 20)
+        box.setSpacing(6)
+        logo = QLabel()
+        logo.setPixmap(self.app.icon.pixmap(QSize(72, 72)))
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(logo)
+        name = QLabel(f"Emojify {__version__}")
+        name.setObjectName("pageTitle")
+        name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(name)
+        desc = QLabel(_("Selector de emojis para KDE Plasma que inserta el emoji en la ventana activa."))
+        desc.setObjectName("muted")
+        desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        desc.setWordWrap(True)
+        box.addWidget(desc)
+        self._col.addWidget(card)
+
+        self._section(_("Créditos"))
+        link = lambda url, text: f'<a href="{url}">{text}</a>'
+        credits = QLabel(
+            _("Icono de la app: {author} (Flaticon)").format(author=link(ICON_AUTHOR_URL, "Sofyan Rofiq")) + "<br>"
+            + _("Datos de emojis: {a} y {b}").format(a=link("https://emojibase.dev", "Emojibase"),
+                                                      b=link("https://cldr.unicode.org", "Unicode CLDR")) + "<br>"
+            + _("Emojis: Noto Color Emoji (Google)"))
+        credits.setTextFormat(Qt.TextFormat.RichText)
+        credits.setOpenExternalLinks(True)
+        credits.setWordWrap(True)
+        credits.setContentsMargins(0, 8, 0, 8)
+        self._card.addWidget(credits)
+
+    def _clear_history(self) -> None:
+        answer = CardDialog.ask(self, self.colors, self.app.icon, _("Borrar historial"),
+                                _("¿Borrar los recientes y el conteo de uso? Los favoritos se conservan."),
+                                [("no", _("Cancelar"), False), ("yes", _("Borrar"), True)])
+        if answer == "yes":
+            self.app.st.clear_history()
+            state.save(self.app.st)
+            self.app.picker.refresh()

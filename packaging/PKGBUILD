@@ -1,0 +1,42 @@
+# Maintainer: Amariless
+pkgname=emojify
+pkgver=0.3.0
+pkgrel=1
+pkgdesc="Selector de emojis para KDE Plasma que inserta el emoji directamente en la ventana activa"
+arch=('any')
+license=('LicenseRef-Emojify')
+depends=('python' 'pyside6' 'ydotool' 'libnotify' 'kconfig' 'kwindowsystem' 'dbus' 'noto-fonts-emoji' 'libxkbcommon')
+optdepends=('python-evdev: protege el teclado mientras se pega en modo «seguir abierta»')
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+checkdepends=('python-pytest')
+install=emojify.install
+# Build from the project checkout: `cd packaging && makepkg -si`
+source=()
+
+_root() { cd "$startdir/.."; }
+
+build() {
+    _root
+    python -m build --wheel --no-isolation --outdir "$srcdir/dist"
+}
+
+check() {
+    _root
+    QT_QPA_PLATFORM=offscreen python -m pytest -q
+}
+
+package() {
+    _root
+    python -m installer --destdir="$pkgdir" "$srcdir"/dist/*.whl
+
+    local exec=/usr/bin/emojify
+    sed "s|@EXEC@|$exec|g" packaging/emojify.service | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/emojify.service"
+    sed "s|@EXEC@|$exec|g" packaging/org.emojify.Emojify.service \
+        | install -Dm644 /dev/stdin "$pkgdir/usr/share/dbus-1/services/org.emojify.Emojify.service"
+    sed "s|@EXEC@|$exec|g" packaging/emojify.desktop | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/emojify.desktop"
+    QT_QPA_PLATFORM=offscreen python packaging/make_icons.py emojify/resources/emojify.png "$pkgdir/usr/share/icons/hicolor"
+    install -Dm644 packaging/60-emojify-uinput.rules "$pkgdir/usr/lib/udev/rules.d/60-emojify-uinput.rules"
+    echo uinput | install -Dm644 /dev/stdin "$pkgdir/usr/lib/modules-load.d/emojify-uinput.conf"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/emojify/README.md"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/emojify/LICENSE"
+}

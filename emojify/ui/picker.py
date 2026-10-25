@@ -1,0 +1,736 @@
+"""The picker window: search field, emoji grid, preview and category bar."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QKeyEvent, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtWidgets import (
+    QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy, QToolButton,
+    QVBoxLayout, QWidget,
+)
+
+from ..config import Config
+from .. import i18n
+from ..i18n import _
+from ..emojidata import TONE_SWATCHES, Emoji, EmojiDB
+from ..search import SearchIndex
+from ..state import State
+from . import theme
+from .effects import kwindoweffects, rounded_region, shadow_pixmap
+from .grid import EmojiGrid
+from . import icons
+from ..debug import log
+
+PICKER_CAPTION = "Emojify Picker"  # matched by the KWin script
+SHADOW = 18
+RADIUS = 14
+TONE_NAMES = ["Sin tono (amarillo)", "Claro", "Claro medio", "Medio", "Oscuro medio", "Oscuro"]  # translated on use
+NAV_KEYS = {Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown}
+
+# Views that are not emoji groups
+RECENTS, FAVORITES = "recents", "favorites"
+
+
+class TonePopup(QWidget):
+    """Row with the same emoji in every skin tone; ← → to move, Enter/Space or click to insert."""
+
+    chosen = Signal(object, str, object, bool)  # Emoji, variant, Qt.KeyboardModifiers, chosen with Enter
+
+    def __init__(self, picker: "Picker") -> None:
+        super().__init__(picker)  # an overlay inside the picker: no extra Wayland surface
+        self.picker = picker
+        self.hide()
+        self.row = QHBoxLayout(self)
+        self.row.setContentsMargins(8, 8, 8, 8)
+        self.row.setSpacing(4)
+        self.buttons: list[QToolButton] = []
+        self.emoji: Emoji | None = None
+        self.variants: list[str] = []
+        self.index = 0
+
+    def open(self, emoji: Emoji, variants: list[str], current: str, anchor) -> None:
+        for b in self.buttons:
+            b.deleteLater()
+        self.buttons.clear()
+        self.emoji, self.variants = emoji, variants
+        self.index = variants.index(current) if current in variants else 0
+        font = QFont(self.picker.emoji_family)
+        font.setPixelSize(round(self.picker.cfg.window.emoji_size * 0.82))
+        cell = self.picker.cfg.window.emoji_size + 14
+        for i, v in enumerate(variants):
+            b = QToolButton(self)
+            b.setText(v)
+            b.setFont(font)
+            b.setFixedSize(cell, cell)
+            b.setAutoRaise(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda _=False, k=i: self._choose(k, QGuiApplication.keyboardModifiers(), False))
+            self.row.addWidget(b)
+            self.buttons.append(b)
+        c = self.picker.colors
+        self.setStyleSheet(
+            f"QToolButton {{ border: none; border-radius: 9px; background: transparent; }}"
+            f"QToolButton:hover {{ background: rgba({c.text.red()},{c.text.green()},{c.text.blue()},0.09); }}")
+        self._mark()
+        self.adjustSize()
+        card = self.picker.rect().adjusted(SHADOW + 6, SHADOW + 6, -SHADOW - 6, -SHADOW - 6)
+        x = min(max(anchor.x(), card.left()), card.right() - self.width())
+        y = anchor.y() if anchor.y() + self.height() <= card.bottom() else anchor.y() - self.height() - cell
+        self.move(x, y)
+        self.show()
+        self.raise_()
+
+    def _mark(self) -> None:
+        c = self.picker.colors
+        sel = f"rgba({c.accent.red()},{c.accent.green()},{c.accent.blue()},0.28)"
+        for i, b in enumerate(self.buttons):
+            b.setStyleSheet(f"QToolButton {{ background: {sel}; border: 1px solid {c.accent.name()}; }}"
+                            if i == self.index else "")
+
+    def _choose(self, index: int, modifiers, enter: bool) -> None:
+        log("tone chosen", index)
+        self.hide()
+        if self.emoji is not None:
+            self.chosen.emit(self.emoji, self.variants[index], modifiers, enter)
+
+    def handle_key(self, ev: QKeyEvent) -> bool:
+        key = ev.key()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            self.index = (self.index + (1 if key == Qt.Key.Key_Right else -1)) % len(self.variants)
+            self._mark()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if not ev.isAutoRepeat():
+                self._choose(self.index, ev.modifiers(), key != Qt.Key.Key_Space)
+        elif Qt.Key.Key_0 <= key <= Qt.Key.Key_9 and key - Qt.Key.Key_0 < len(self.variants):
+            self._choose(key - Qt.Key.Key_0, ev.modifiers(), False)
+        elif key == Qt.Key.Key_Escape:
+            self.hide()
+        else:
+            return False
+        return True
+
+    def keyPressEvent(self, ev: QKeyEvent) -> None:
+        if not self.handle_key(ev):
+            super().keyPressEvent(ev)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        c = self.picker.colors
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(c.border)
+        bg = QColor(c.window)
+        bg.setAlpha(250)
+        p.setBrush(bg)
+        p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 12, 12)
+
+
+class Picker(QWidget):
+    insert = Signal(str, bool)  # emoji, close afterwards; the window is still focused when emitted
+    shown = Signal()
+    open_settings = Signal()
+    config_changed = Signal()  # e.g. skin tone picked in the header
+    state_changed = Signal()
+
+    def __init__(self, cfg: Config, st: State, db: EmojiDB, index: SearchIndex, supported: set[str],
+                 emoji_family: str) -> None:
+        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        self.cfg, self.st, self.db, self.index = cfg, st, db, index
+        self.supported = supported
+        self.emoji_family = emoji_family
+        self.view = RECENTS
+        self._pending: tuple[str, bool] | None = None  # (emoji, close) waiting for Enter to be released
+        self._committing = False
+        self.sticky = False  # stays open after inserting; focus loss no longer closes it
+        self.passive = False  # chat has the keyboard; clicks insert without taking the focus
+        self._seq = 0  # command counter for the KWin script (see kwin/contents/code/main.js)
+        self._anim: QPropertyAnimation | None = None
+        self.colors = theme.colors(cfg.window.theme, cfg.window.blur)
+
+        self._set_caption("")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self._build()
+        self._enter_down = False
+        self._release_timer = QTimer(self, singleShot=True, interval=500, timeout=lambda: self._flush_pending(True))
+        self.apply_config()
+
+    # -- construction ---------------------------------------------------------
+
+    def _build(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SHADOW + 10, SHADOW + 10, SHADOW + 10, SHADOW + 8)
+        root.setSpacing(8)
+
+        header = QHBoxLayout()
+        header.setSpacing(6)
+        self._search_action = None
+        self.search = QLineEdit(self)
+        self.search.setPlaceholderText(_("Buscar emoji…"))
+        self.search.textChanged.connect(self.refresh)
+        self.search.installEventFilter(self)  # keys, and clicks while passive
+        self.search.setMinimumHeight(34)
+        header.addWidget(self.search, 1)
+
+        self.tone_btn = self._tool_button("", _("Tono de piel (Ctrl+0…5)"))
+        self.tone_menu = QMenu(self)
+        for tone, (swatch, name) in enumerate(zip(TONE_SWATCHES, TONE_NAMES)):
+            act = QAction(f"{swatch}  {_(name)}", self.tone_menu)
+            act.triggered.connect(lambda _=False, t=tone: self.set_tone(t))
+            self.tone_menu.addAction(act)
+        self.tone_btn.clicked.connect(lambda: self.tone_menu.popup(self.tone_btn.mapToGlobal(self.tone_btn.rect().bottomLeft())))
+        header.addWidget(self.tone_btn)
+
+        self.pin_btn = self._tool_button("", _("Fijar: arrastra la ventana y se abrirá siempre ahí") + "\n"
+                                         + _("Clic derecho: dónde aparece"), checkable=True)
+        self.pin_btn.clicked.connect(self.set_pinned)
+        self.pin_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.pin_btn.customContextMenuRequested.connect(self._position_menu)
+        header.addWidget(self.pin_btn)
+
+        self.gear_btn = self._tool_button("", _("Ajustes (Ctrl+,)"))
+        self.gear_btn.clicked.connect(self.open_settings.emit)
+        header.addWidget(self.gear_btn)
+
+        self.close_btn = self._tool_button("", _("Cerrar (Esc)"))
+        self.close_btn.clicked.connect(self.dismiss)
+        header.addWidget(self.close_btn)
+        root.addLayout(header)
+
+        title_row = QHBoxLayout()
+        self.title = QLabel(self)
+        title_row.addWidget(self.title, 1)
+        root.addLayout(title_row)
+
+        self.tone_popup = TonePopup(self)
+        self.tone_popup.chosen.connect(self._tone_chosen)
+
+        self.grid = EmojiGrid()
+        self.grid.selectionModel().currentChanged.connect(lambda *_: self._update_preview())
+        self.grid.activated_with.connect(self._clicked)
+        self.grid.context_requested.connect(self._context_menu)
+        root.addWidget(self.grid, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        self.empty = QLabel(self.grid)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.empty.hide()
+
+        preview = QHBoxLayout()
+        preview.setSpacing(10)
+        self.preview_emoji = QLabel(self)
+        self.preview_emoji.setFixedSize(46, 46)
+        self.preview_emoji.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        preview.addWidget(self.preview_emoji)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        self.preview_name = QLabel(self)
+        self.preview_other = QLabel(self)
+        for lbl in (self.preview_name, self.preview_other):
+            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        names.addStretch(1)
+        names.addWidget(self.preview_name)
+        names.addWidget(self.preview_other)
+        names.addStretch(1)
+        preview.addLayout(names, 1)
+        root.addLayout(preview)
+
+        cats = QHBoxLayout()
+        cats.setSpacing(2)
+        self.cat_buttons: dict[object, QToolButton] = {}
+        entries: list[tuple[object, str, str]] = [
+            (RECENTS, "recent", _("Recientes")), (FAVORITES, "favorites", _("Favoritos")),
+        ]
+        entries += [(i, icons.GROUP_ICONS.get(g.id, "symbols"), g.name([i18n.current(), *self.cfg.general.languages]))
+                    for i, g in enumerate(self.db.groups)]
+        self.cat_icons: dict[object, str] = {}
+        for view, icon_name, tip in entries:
+            btn = self._tool_button("", tip, checkable=True)
+            self.cat_icons[view] = icon_name
+            btn.clicked.connect(lambda _=False, v=view: self.show_view(v))
+            self.cat_buttons[view] = btn
+            cats.addWidget(btn)
+        root.addLayout(cats)
+
+    def _tool_button(self, text: str, tip: str, checkable: bool = False) -> QToolButton:
+        btn = QToolButton(self)
+        btn.setText(text)
+        btn.setToolTip(tip)
+        btn.setCheckable(checkable)
+        btn.setAutoRaise(True)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setFixedSize(34, 32)
+        return btn
+
+    # -- appearance -------------------------------------------------------------
+
+    def apply_config(self) -> None:
+        w = self.cfg.window
+        self.colors = c = theme.colors(w.theme, w.blur and kwindoweffects.blur_available())
+        self.grid.configure(self.emoji_family, w.emoji_size, w.columns, w.rows, c)
+        self.grid.delegate.favorites = set(self.st.favorites)
+
+        emoji_font = QFont(self.emoji_family)
+        emoji_font.setPixelSize(18)
+        self.tone_btn.setFont(emoji_font)
+        dpr = self.devicePixelRatioF()
+        for view, btn in self.cat_buttons.items():
+            btn.setIcon(icons.icon(self.cat_icons[view], c.muted, c.accent, 20, max(dpr, 2.0)))
+            btn.setIconSize(icons.icon_size(20))
+        for btn, name in ((self.gear_btn, "settings"), (self.close_btn, "close")):
+            btn.setIcon(icons.icon(name, c.muted, c.accent, 20, max(dpr, 2.0)))
+            btn.setIconSize(icons.icon_size(20))
+        # Pin: tilted outline when free, upright pushed-in pin (accent) when pinned; no box.
+        pin = icons.icon("pin", c.muted, None, 20, max(dpr, 2.0))
+        pin.addPixmap(icons._pixmap("pinned", c.accent.rgba(), 20, max(dpr, 2.0)), QIcon.Mode.Normal, QIcon.State.On)
+        pin.addPixmap(icons._pixmap("pinned", c.accent.rgba(), 20, max(dpr, 2.0)), QIcon.Mode.Active, QIcon.State.On)
+        self.pin_btn.setIcon(pin)
+        self.pin_btn.setIconSize(icons.icon_size(20))
+        self.pin_btn.setStyleSheet("QToolButton:checked { background: transparent; }")
+        self.pin_btn.setChecked(self.cfg.window.pinned)
+        if self._search_action is not None:
+            self.search.removeAction(self._search_action)
+        self._search_action = self.search.addAction(icons.icon("search", c.muted, None, 16, max(dpr, 2.0)),
+                                                    QLineEdit.ActionPosition.LeadingPosition)
+        big = QFont(self.emoji_family)
+        big.setPixelSize(34)
+        self.preview_emoji.setFont(big)
+        self.tone_btn.setText(TONE_SWATCHES[self.cfg.general.skin_tone])
+        langs = self.cfg.general.languages
+        for i, g in enumerate(self.db.groups):
+            if i in self.cat_buttons:
+                self.cat_buttons[i].setToolTip(g.name([i18n.current(), *langs]).capitalize())
+
+        def rgba(col: QColor) -> str:
+            return f"rgba({col.red()},{col.green()},{col.blue()},{col.alphaF():.3f})"
+
+        self.setStyleSheet(f"""
+            QWidget {{ color: {rgba(c.text)}; }}
+            QLineEdit {{
+                background: {rgba(c.surface)}; border: 1px solid {rgba(c.border)}; border-radius: 9px;
+                padding: 4px 8px; selection-background-color: {rgba(c.accent)};
+            }}
+            QLineEdit:focus {{ border: 1px solid {rgba(c.accent)}; }}
+            QToolButton {{ border: none; border-radius: 8px; background: transparent; padding: 0; }}
+            QToolButton:hover {{ background: {rgba(c.hover)}; }}
+            QToolButton:checked {{ background: {rgba(c.selected)}; }}
+            QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: {rgba(c.border)}; border-radius: 3px; min-height: 24px; }}
+            QScrollBar::handle:vertical:hover {{ background: {rgba(c.muted)}; }}
+            QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{
+                background: none; height: 0; }}
+            QMenu {{ background: {rgba(c.window)}; border: 1px solid {rgba(c.border)}; padding: 4px; border-radius: 8px; }}
+            QMenu::item {{ padding: 5px 14px; border-radius: 6px; }}
+            QMenu::item:selected {{ background: {rgba(c.selected)}; }}
+        """)
+        for lbl in (self.title, self.preview_other, self.empty):
+            lbl.setStyleSheet(f"color: {rgba(c.muted)}; font-size: 9pt;")
+        self.preview_name.setStyleSheet("font-weight: 600;")
+        self.adjustSize()
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        card = self.rect().adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
+        p.drawPixmap(0, 0, shadow_pixmap(card.width(), card.height(), SHADOW, RADIUS,
+                                         120 if self.colors.dark else 70, self.devicePixelRatioF()))
+        p.setPen(self.colors.border)
+        p.setBrush(self.colors.window)
+        p.drawRoundedRect(card.adjusted(0, 0, -1, -1), RADIUS, RADIUS)
+
+    def _card_rect(self) -> QRect:
+        return self.rect().adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
+
+    def _apply_blur(self) -> None:
+        handle = self.windowHandle()
+        if handle is not None and self.cfg.window.blur:
+            kwindoweffects.set_blur(handle, True, rounded_region(self._card_rect(), RADIUS))
+
+    # -- showing / hiding -------------------------------------------------------
+
+    def present(self) -> None:
+        log("present")
+        self._committing = False
+        self._pending = None
+        self._enter_down = False
+        self.sticky = not self.cfg.general.close_on_select
+        self.passive = False
+        self._set_caption("")
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        view = self.cfg.general.open_view
+        if view == "last_category":
+            self.view = self.st.last_category if 0 <= self.st.last_category < len(self.db.groups) else RECENTS
+        else:
+            self.view = view
+        self.refresh()
+        if self.cfg.window.animations:
+            effect = QGraphicsOpacityEffect(self)
+            effect.setOpacity(0.0)
+            self.setGraphicsEffect(effect)
+            self._anim = QPropertyAnimation(effect, b"opacity", self)
+            self._anim.setDuration(110)
+            self._anim.setStartValue(0.0)
+            self._anim.setEndValue(1.0)
+            self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._anim.finished.connect(lambda: self.setGraphicsEffect(None))
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.search.setFocus()
+        self._apply_blur()
+        if self._anim:
+            self._anim.start()
+            self._anim = None
+        # The compositor sends the clipboard offer shortly after we get the focus.
+        QTimer.singleShot(150, self.shown.emit)
+
+    def dismiss(self) -> None:
+        """Close without inserting."""
+        self._pending = None
+        if self.isVisible():
+            self.hide()
+
+    def _set_caption(self, command: str) -> None:
+        """The title carries placement and commands for the KWin script."""
+        w = self.cfg.window
+        pins = ";".join(f"{screen}={x},{y}" for screen, (x, y) in self.st.pinned_pos.items())
+        if command:
+            self._seq += 1
+        focus = "nofocus" if self.passive else "focus"
+        self.setWindowTitle(f"{PICKER_CAPTION}|{w.position}|{int(w.pinned)}|{pins}|{int(w.show_in_taskbar)}|"
+                            f"{focus}|{self._seq}:{command}")
+
+    def set_passive(self, passive: bool) -> None:
+        """Passive: KWin refuses to focus the picker (window rule on the title), so clicks on
+        emojis go straight into the chat that keeps the keyboard, like an on-screen keyboard."""
+        if passive != self.passive:
+            self.passive = passive
+            self._set_caption("")
+
+    def focus_target(self) -> None:
+        """Give the keyboard back to the chat window while staying open (KWin does it)."""
+        self._set_caption("target")
+
+    def focus_self(self) -> None:
+        """Take the keyboard back from the chat (KWin does it) so the next emoji can be typed."""
+        if self.passive:
+            self.set_passive(False)  # KWin re-evaluates the rule on the title change first
+            QTimer.singleShot(30, lambda: self._set_caption("self"))
+        else:
+            self._set_caption("self")
+
+    def committed(self) -> None:
+        self._committing = False
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow() and self.isVisible():
+            if not self._committing and not self.sticky and QApplication.activePopupWidget() is None:
+                QTimer.singleShot(0, self._dismiss_if_inactive)
+        super().changeEvent(event)
+
+    def _dismiss_if_inactive(self) -> None:
+        if self.isVisible() and not self.isActiveWindow() and not self._committing and not self.sticky:
+            self.dismiss()
+
+    # -- views and search -------------------------------------------------------
+
+    def _tone(self, e: Emoji) -> str:
+        preferred = self.st.tone_pref.get(e.char)  # chosen with Space for this emoji
+        if preferred and preferred in self.supported:
+            return preferred
+        text = e.with_tone(self.cfg.general.skin_tone)
+        return text if text in self.supported else e.char
+
+    def _resolve(self, chars: list[str]) -> list[tuple[Emoji | None, str]]:
+        out = []
+        seen: set[str] = set()
+        for ch in chars:
+            e = self.db.find(ch)
+            if e is not None and (ch in self.supported or e.char in self.supported):
+                text = ch if ch in self.supported else e.char
+                if text.replace("\ufe0f", "") not in seen:  # "❤" and "❤️" are the same emoji
+                    seen.add(text.replace("\ufe0f", ""))
+                    out.append((e, text))
+        return out
+
+    def show_view(self, view: object) -> None:
+        self.view = view
+        if isinstance(view, int):
+            self.st.last_category = view
+        if self.search.text():
+            self.search.clear()  # triggers refresh
+        else:
+            self.refresh()
+
+    def refresh(self) -> None:
+        self.tone_popup.hide()
+        query = self.search.text()
+        langs = self.cfg.general.languages
+        empty_msg = ""
+        if query.strip():
+            boost = {e: n for ch, n in self.st.counts.items() if (e := self.db.find(ch))}
+            results = [e for e in self.index.search(query, boost=boost, limit=600) if e.char in self.supported]
+            items = [(e, self._tone(e)) for e in results]
+            self.title.setText((_("1 resultado") if len(items) == 1 else _("{n} resultados")).format(n=len(items)))
+            empty_msg = _("Sin resultados para «{query}»").format(query=query.strip())
+            checked = None
+        elif self.view == RECENTS:
+            items = self._resolve(self.st.recents)
+            self.title.setText(_("Recientes"))
+            empty_msg = _("Los emojis que uses aparecerán aquí.")
+            checked = RECENTS
+        elif self.view == FAVORITES:
+            items = self._resolve(self.st.favorites)
+            self.title.setText(_("Favoritos"))
+            empty_msg = _("Aún no tienes favoritos.") + "\n" + _("Ctrl+D o clic derecho sobre un emoji para añadirlo.")
+            checked = FAVORITES
+        else:
+            gi = int(self.view) if isinstance(self.view, int) else 0
+            items = [(e, self._tone(e)) for e in self.db.emojis if e.group == gi and e.char in self.supported]
+            self.title.setText(self.db.groups[gi].name([i18n.current(), *langs]).capitalize())
+            checked = gi
+        for view, btn in self.cat_buttons.items():
+            btn.setChecked(view == checked)
+        self.grid.set_items(items, 0)
+        self.empty.setText(empty_msg)
+        self.empty.setGeometry(self.grid.rect())
+        self.empty.setVisible(not items and bool(empty_msg))
+        self._update_preview()
+
+    def _update_preview(self) -> None:
+        item = self.grid.model_.item(self.grid.current_row())
+        langs = self.cfg.general.languages
+        if not item or item[0] is None:
+            self.preview_emoji.setText("")
+            self.preview_name.setText("")
+            self.preview_other.setText("")
+            return
+        e, text = item
+        self.preview_emoji.setText(text)
+        primary = e.name(langs)
+        fav = "  ★" if text in self.st.favorites or e.char in self.st.favorites else ""
+        self.preview_name.setText(primary.capitalize() + fav)
+        others = []
+        for loc in langs[1:]:
+            n = e.names.get(loc)
+            if n and n != primary and n not in others:
+                others.append(n)
+        self.preview_other.setText(" · ".join(others))
+        self.preview_name.setToolTip(primary)
+
+
+    # -- actions ----------------------------------------------------------------
+
+    def selected_text(self) -> str | None:
+        item = self.grid.model_.item(self.grid.current_row())
+        return item[1] if item else None
+
+    def set_pinned(self, pinned: bool) -> None:
+        self.cfg.window.pinned = pinned
+        self.pin_btn.setChecked(pinned)
+        self.config_changed.emit()
+
+    def _position_menu(self, pos) -> None:
+        menu = QMenu(self)
+        labels = {"tray": _("Sobre la bandeja del sistema"), "center": _("Centrada"), "cursor": _("Encima del ratón")}
+        for mode, label in labels.items():
+            act = menu.addAction(label, lambda m=mode: self._set_position(m))
+            act.setCheckable(True)
+            act.setChecked(not self.cfg.window.pinned and self.cfg.window.position == mode)
+        menu.addSeparator()
+        act = menu.addAction(_("Fijada donde la dejes"), lambda: self.set_pinned(not self.cfg.window.pinned))
+        act.setCheckable(True)
+        act.setChecked(self.cfg.window.pinned)
+        menu.exec(self.pin_btn.mapToGlobal(pos))
+
+    def _set_position(self, mode: str) -> None:
+        self.cfg.window.position = mode
+        self.set_pinned(False)
+
+    def set_tone(self, tone: int) -> None:
+        self.cfg.general.skin_tone = tone
+        self.tone_btn.setText(TONE_SWATCHES[tone])
+        self.config_changed.emit()
+        self.refresh()
+
+    def toggle_favorite(self, text: str | None = None) -> None:
+        text = text or self.selected_text()
+        if not text:
+            return
+        self.st.toggle_favorite(text)
+        self.grid.delegate.favorites = set(self.st.favorites)
+        self.state_changed.emit()
+        row = self.grid.current_row()
+        if self.view == FAVORITES and not self.search.text():
+            self.refresh()
+            self.grid.select(min(row, self.grid.model_.rowCount() - 1))
+        else:
+            self.grid.viewport().update()
+            self._update_preview()
+
+    def _choose(self, modifiers: Qt.KeyboardModifier, from_key: bool, text: str | None = None) -> None:
+        log("choose", "key" if from_key else "click")
+        text = text or self.selected_text()
+        if not text:
+            return
+        close = self.cfg.general.close_on_select
+        if modifiers & Qt.KeyboardModifier.ShiftModifier and self.cfg.general.shift_inverts:
+            close = not close
+        if not close:
+            self.sticky = True
+        self._committing = True
+        self._pending = (text, close)
+        if from_key:
+            return  # committed on key release (see eventFilter)
+        self._flush_pending()
+
+    def _flush_pending(self, force: bool = False) -> None:
+        """Commit once Enter and the modifiers are released, so a held Enter never reaches
+        the chat window and the modifiers don't mix with the simulated paste."""
+        if self._pending is None:
+            return
+        # Only Enter matters: a held Shift is harmless (Ctrl+Shift+V also pastes).
+        if self._enter_down and not force:
+            if not self._release_timer.isActive():
+                self._release_timer.start()
+            return
+        (text, close), self._pending = self._pending, None
+        self._release_timer.stop()
+        log("commit", text, "close" if close else "stay")
+        self.insert.emit(text, close)
+
+    def _clicked(self, row: int, modifiers: Qt.KeyboardModifier) -> None:
+        if self.tone_popup.isVisible():
+            self.tone_popup.hide()
+            return
+        self._choose(modifiers, from_key=False)
+
+    def _context_menu(self, row: int, pos) -> None:
+        item = self.grid.model_.item(row)
+        if not item:
+            return
+        self.grid.select(row)
+        e, text = item
+        menu = QMenu(self)
+        fav = text in self.st.favorites
+        menu.addAction(_("Quitar de favoritos") if fav else _("Añadir a favoritos"), lambda: self.toggle_favorite(text))
+        menu.addAction(_("Insertar"), lambda: self._choose(Qt.KeyboardModifier.NoModifier, False))
+        menu.addAction(_("Copiar"), lambda: QGuiApplication.clipboard().setText(text))
+        if e is not None:
+            menu.addAction(_("Copiar nombre"), lambda: QGuiApplication.clipboard().setText(e.name(self.cfg.general.languages)))
+        if self.view == RECENTS and not self.search.text() and text in self.st.recents:
+            menu.addAction(_("Quitar de recientes"), lambda: (self.st.recents.remove(text), self.state_changed.emit(),
+                                                           self.refresh()))
+        menu.exec(pos)
+
+    def _cycle_view(self, step: int) -> None:
+        views = list(self.cat_buttons)
+        current = self.view if not self.search.text() else RECENTS
+        i = views.index(current) if current in views else 0
+        self.show_view(views[(i + step) % len(views)])
+
+    # -- keyboard ---------------------------------------------------------------
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if obj is self.search and event.type() == QEvent.Type.MouseButtonPress and self.passive:
+            self.focus_self()  # clicking the search box asks for the keyboard again
+        if obj is self.search and event.type() == QEvent.Type.KeyPress:
+            return self._key_press(event)  # type: ignore[arg-type]
+        if obj is self.search and event.type() == QEvent.Type.KeyRelease:
+            ev: QKeyEvent = event  # type: ignore[assignment]
+            if ev.isAutoRepeat():
+                return False
+            if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self._enter_down = False
+                self._flush_pending()  # now, so a replayed second Enter right behind it is not dropped
+            elif self._pending is not None:
+                QTimer.singleShot(0, self._flush_pending)
+            return False
+        return super().eventFilter(obj, event)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        if not event.isAutoRepeat() and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._enter_down = False
+        if self._pending is not None:
+            QTimer.singleShot(0, self._flush_pending)
+        super().keyReleaseEvent(event)
+
+    def _key_press(self, ev: QKeyEvent) -> bool:
+        key, mods = ev.key(), ev.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        if self.tone_popup.isVisible():
+            return self.tone_popup.handle_key(ev)
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and mods & Qt.KeyboardModifier.ShiftModifier:
+            self._cycle_view(-1 if key == Qt.Key.Key_Left else 1)
+            return True
+        if key in NAV_KEYS:
+            self.grid.move(key)
+            return True
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if not ev.isAutoRepeat() and self._pending is None:
+                self._enter_down = True
+                self._choose(mods, from_key=True)
+            return True
+        if key == Qt.Key.Key_Space and not self.search.text():
+            self._show_tones()
+            return True
+        if key == Qt.Key.Key_Escape:
+            if self.search.text():
+                self.search.clear()
+            else:
+                self.dismiss()
+            return True
+        if key == Qt.Key.Key_Tab:
+            self._cycle_view(1)
+            return True
+        if key == Qt.Key.Key_Backtab:
+            self._cycle_view(-1)
+            return True
+        if ctrl and key == Qt.Key.Key_D:
+            self.toggle_favorite()
+            return True
+        if ctrl and key == Qt.Key.Key_Comma:
+            self.open_settings.emit()
+            return True
+        if ctrl and Qt.Key.Key_0 <= key <= Qt.Key.Key_5:
+            self.set_tone(key - Qt.Key.Key_0)
+            return True
+        return False
+
+    # -- skin tone chooser (Space) ----------------------------------------------
+
+    def _show_tones(self) -> None:
+        item = self.grid.model_.item(self.grid.current_row())
+        log("tones for", item[1] if item else None)
+        if not item or item[0] is None or not item[0].tones:
+            return
+        e = item[0]
+        variants = [e.char] + [ch for tone, ch in e.tones.items() if isinstance(tone, int) or len(set(tone)) == 1]
+        variants = [v for v in dict.fromkeys(variants) if v in self.supported]
+        if len(variants) < 2:
+            return
+        rect = self.grid.visualRect(self.grid.currentIndex())
+        anchor = self.grid.viewport().mapTo(self, rect.bottomLeft())
+        log("tone popup", variants, "at", anchor)
+        self.tone_popup.open(e, variants, item[1], anchor)
+
+    def _tone_chosen(self, e: Emoji, variant: str, modifiers: Qt.KeyboardModifier, enter: bool) -> None:
+        self.st.tone_pref[e.char] = variant
+        self.state_changed.emit()
+        row = self.grid.current_row()
+        self.refresh()
+        self.grid.select(row)
+        if enter:
+            self._enter_down = True  # commit when Enter is released, like a normal Enter
+        self._choose(modifiers, from_key=enter, text=variant)
+
+    # -- moving the frameless window -------------------------------------------
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.windowHandle():
+            self.windowHandle().startSystemMove()
+            return
+        super().mousePressEvent(event)
+

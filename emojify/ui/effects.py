@@ -1,0 +1,75 @@
+"""Window effects: KWin blur via KWindowEffects (ctypes) and a cached soft shadow."""
+
+from __future__ import annotations
+
+import ctypes
+from functools import lru_cache
+
+from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap, QRegion, QWindow
+
+_BLUR_BEHIND = 7  # KWindowEffects::BlurBehind
+
+
+class _KWindowEffects:
+    def __init__(self) -> None:
+        self._available = None
+        self._enable = None
+        from PySide6.QtCore import QLibraryInfo
+
+        if "site-packages" in QLibraryInfo.path(QLibraryInfo.LibraryPath.LibrariesPath):
+            return  # PySide6 from pip bundles its own Qt: KF6 libraries would load a second Qt
+        try:
+            lib = ctypes.CDLL("libKF6WindowSystem.so.6")
+            self._available = lib._ZN14KWindowEffects17isEffectAvailableENS_6EffectE
+            self._available.restype = ctypes.c_bool
+            self._available.argtypes = [ctypes.c_int]
+            self._enable = lib._ZN14KWindowEffects16enableBlurBehindEP7QWindowbRK7QRegion
+            self._enable.restype = None
+            self._enable.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_void_p]
+        except (OSError, AttributeError):
+            self._available = self._enable = None
+
+    def blur_available(self) -> bool:
+        # The first call also binds the Wayland blur manager, so call it early.
+        return bool(self._available and self._available(_BLUR_BEHIND))
+
+    def set_blur(self, window: QWindow, enabled: bool, region: QRegion) -> bool:
+        if not self._enable:
+            return False
+        import shiboken6
+
+        self._enable(shiboken6.getCppPointer(window)[0], enabled, shiboken6.getCppPointer(region)[0])
+        return True
+
+
+kwindoweffects = _KWindowEffects()
+
+
+def rounded_region(rect: QRect, radius: int) -> QRegion:
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(rect), radius, radius)
+    return QRegion(path.toFillPolygon().toPolygon())
+
+
+@lru_cache(maxsize=4)
+def shadow_pixmap(width: int, height: int, margin: int, radius: int, alpha: int, dpr: float) -> QPixmap:
+    """Soft drop shadow for a rounded card of size (width, height) inside `margin`."""
+    full_w, full_h = width + 2 * margin, height + 2 * margin
+    img = QImage(int(full_w * dpr), int(full_h * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+    img.setDevicePixelRatio(dpr)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    # Stacked translucent rounded rects approximate a gaussian falloff cheaply.
+    steps = margin
+    for i in range(steps):
+        t = i / steps
+        a = int(alpha * (t ** 2) / steps * 2.2)
+        p.setBrush(QColor(0, 0, 0, max(0, min(255, a))))
+        inset = margin - margin * (1 - t)
+        r = QRectF(inset, inset + margin * 0.25 * (1 - t), full_w - 2 * inset, full_h - 2 * inset)
+        p.drawRoundedRect(r, radius + (margin - inset), radius + (margin - inset))
+    p.end()
+    return QPixmap.fromImage(img)

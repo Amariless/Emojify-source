@@ -1,0 +1,71 @@
+"""Detects which emojis the emoji font can draw as a single glyph (result cached on disk)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from PySide6.QtGui import QFont, QFontDatabase, QRawFont, QTextLayout
+
+from .. import paths
+from ..emojidata import EmojiDB
+
+EMOJI_FAMILY = "Noto Color Emoji"
+
+
+def emoji_family() -> str:
+    families = QFontDatabase.families()
+    if EMOJI_FAMILY in families:
+        return EMOJI_FAMILY
+    for fam in families:
+        if "emoji" in fam.lower():
+            return fam
+    return EMOJI_FAMILY
+
+
+def _font_files(raw: QRawFont) -> str:
+    # Identify the font by family, style and glyph count; changes when the font is updated.
+    return f"{raw.familyName()}|{raw.styleName()}|{raw.unitsPerEm()}|{raw.glyphIndexesForString('😀🫩')}"
+
+
+def _single_glyph(text: str, font: QFont, raw: QRawFont) -> bool:
+    layout = QTextLayout(text, font)
+    layout.beginLayout()
+    layout.createLine()
+    layout.endLayout()
+    glyphs = []
+    for run in layout.glyphRuns():
+        if run.rawFont().familyName() != raw.familyName():
+            return False  # fell back to another font
+        glyphs.extend(g for g in run.glyphIndexes() if g)
+    return len(glyphs) == 1
+
+
+def supported(db: EmojiDB) -> set[str]:
+    """Set of emoji strings (bases and tone variants) that render as one color glyph."""
+    font = QFont(emoji_family())
+    font.setPixelSize(32)
+    raw = QRawFont.fromFont(font)
+    key = hashlib.sha1(
+        f"{_font_files(raw)}|{db.sources}|{len(db.emojis)}|{db.path}".encode()
+    ).hexdigest()[:16]
+    cache = paths.CACHE_DIR / f"supported-{key}.json"
+    try:
+        return set(json.loads(cache.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+
+    ok: set[str] = set()
+    for e in db.emojis:
+        for text in (e.char, *e.tones.values()):
+            if _single_glyph(text, font, raw):
+                ok.add(text)
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        for old in cache.parent.glob("supported-*.json"):
+            old.unlink(missing_ok=True)
+        cache.write_text(json.dumps(sorted(ok), ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return ok

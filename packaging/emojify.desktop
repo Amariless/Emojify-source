@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Emojify
+GenericName=Selector de emojis
+Comment=Busca un emoji y lo inserta en la ventana activa
+Exec=@EXEC@
+Icon=emojify-app
+Terminal=false
+Categories=Utility;
+Keywords=emoji;emoticon;smiley;selector;picker;
+StartupNotify=false
+Actions=settings;update;
+
+[Desktop Action settings]
+Name=Ajustes
+Exec=@EXEC@ --settings
+
+[Desktop Action update]
+Name=Actualizar datos de emojis
+Exec=@EXEC@ --update

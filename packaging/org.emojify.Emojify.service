@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.emojify.Emojify
+Exec=@EXEC@ --daemon
+SystemdService=emojify.service

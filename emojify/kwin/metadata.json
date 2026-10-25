@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [{ "Name": "Emojify" }],
+        "Category": "Utilities",
+        "Description": "Atajo global, posición y foco para el selector Emojify",
+        "EnabledByDefault": false,
+        "Id": "emojify",
+        "License": "MIT",
+        "Name": "Emojify",
+        "Version": "1"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

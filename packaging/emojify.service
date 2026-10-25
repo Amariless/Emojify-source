@@ -1,0 +1,17 @@
+[Unit]
+Description=Emojify - selector de emojis
+Documentation=file:///usr/share/doc/emojify/README.md
+PartOf=graphical-session.target
+After=graphical-session.target plasma-kwin_wayland.service
+Wants=ydotool.service
+
+[Service]
+Type=dbus
+BusName=org.emojify.Emojify
+ExecStart=@EXEC@ --daemon
+Restart=on-failure
+RestartSec=2
+Slice=app.slice
+
+[Install]
+WantedBy=graphical-session.target
