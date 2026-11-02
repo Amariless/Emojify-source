@@ -215,6 +215,7 @@ class WinCapture(QObject):
         if not kh:
             log("keyboard hook failed", ctypes.get_last_error())
             self.available = False
+        log("hooks installed", bool(kh), bool(mh))
         self._ready.set()
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:

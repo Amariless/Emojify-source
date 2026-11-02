@@ -589,4 +589,5 @@ def run_daemon(show: str = "") -> int:
         QTimer.singleShot(0, lambda: app.show_picker(""))
     elif show == "settings":
         QTimer.singleShot(0, app.show_settings)
+    QTimer.singleShot(0, lambda: log("ready", __version__))
     return qapp.exec()

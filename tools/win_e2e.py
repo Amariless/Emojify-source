@@ -118,18 +118,34 @@ def focus(title: str) -> bool:
 
 def read(name: str) -> str:
     p = OUT / name
-    return p.read_text(encoding="utf-8") if p.exists() else ""
+    return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+
+
+# The windowed exe has no stdout: its debug log goes to the data folder.
+APP_LOG = Path(os.environ["LOCALAPPDATA"]) / "Emojify" / "debug.log"
+
+
+def daemon_log() -> str:
+    text = read("daemon.log")
+    if APP_LOG.exists():
+        text += APP_LOG.read_text(encoding="utf-8", errors="replace")
+    return text
 
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     for f in ("chat.txt", "sent.txt"):
         (OUT / f).unlink(missing_ok=True)
+    APP_LOG.unlink(missing_ok=True)
     env = dict(os.environ, EMOJIFY_DEBUG="1")
     chat = subprocess.Popen([sys.executable, "-c", TARGET])
     log = open(OUT / "daemon.log", "w", encoding="utf-8")
     daemon = subprocess.Popen(CMD + ["--daemon"], env=env, stdout=log, stderr=subprocess.STDOUT)
-    time.sleep(8)
+    deadline = time.monotonic() + 90
+    while " ready " not in daemon_log() and time.monotonic() < deadline and daemon.poll() is None:
+        time.sleep(0.5)
+    print("daemon ready:", " ready " in daemon_log())
+    time.sleep(1)
     ok = True
     try:
         print("chat focused:", focus("E2E CHAT"))
@@ -165,7 +181,7 @@ def main() -> int:
             if p.poll() is None:
                 p.kill()
         log.close()
-    print(read("daemon.log")[-4000:])
+    print(daemon_log()[-4000:])
     return 0 if ok else 1
 
 
