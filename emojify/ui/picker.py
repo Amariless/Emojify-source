@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import Config
+from ..desktop import WINDOWS
 from .. import i18n
 from ..i18n import _
 from ..emojidata import TONE_SWATCHES, Emoji, EmojiDB
@@ -18,6 +19,7 @@ from ..state import State
 from . import theme
 from .effects import kwindoweffects, rounded_region, shadow_pixmap
 from .grid import EmojiGrid
+from . import placement
 from . import icons
 from ..debug import log
 
@@ -29,6 +31,50 @@ NAV_KEYS = {Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Q
 
 # Views that are not emoji groups
 RECENTS, FAVORITES = "recents", "favorites"
+
+
+class SearchField(QLineEdit):
+    """Search box. While the keyboard is captured the window is not focused (the chat keeps the
+    focus), so Qt hides the text cursor: it is drawn here instead."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._captured = False
+        self._blink_on = True
+        self._blink = QTimer(self, timeout=self._toggle_blink)
+
+    def set_captured(self, captured: bool) -> None:
+        if captured == self._captured:
+            return
+        self._captured = captured
+        self.setProperty("captured", captured)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self._blink_on = True
+        flash = QGuiApplication.styleHints().cursorFlashTime()
+        if captured and flash > 0:
+            self._blink.start(flash // 2)
+        else:
+            self._blink.stop()
+        self.update()
+
+    def _toggle_blink(self) -> None:
+        self._blink_on = not self._blink_on
+        self.update()
+
+    def event(self, ev: QEvent) -> bool:
+        if self._captured and ev.type() == QEvent.Type.KeyPress:
+            self._blink_on = True  # solid while typing
+            if self._blink.isActive():
+                self._blink.start()
+        return super().event(ev)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if self._captured and self._blink_on and not self.hasFocus():
+            r = self.cursorRect()
+            p = QPainter(self)
+            p.fillRect(QRect(r.center().x(), r.top(), 1, r.height()), self.palette().text())
 
 
 class TonePopup(QWidget):
@@ -125,8 +171,11 @@ class TonePopup(QWidget):
 
 
 class Picker(QWidget):
-    insert = Signal(str, bool)  # emoji, close afterwards; the window is still focused when emitted
+    insert = Signal(str, bool)  # emoji, close afterwards
     shown = Signal()
+    hidden = Signal()
+    want_keyboard = Signal()  # click on the search box while the chat has the keyboard
+    moved = Signal(str, str, str)  # screen, x, y relative to it (Windows; KWin reports it on Plasma)
     open_settings = Signal()
     config_changed = Signal()  # e.g. skin tone picked in the header
     state_changed = Signal()
@@ -142,6 +191,8 @@ class Picker(QWidget):
         self._committing = False
         self.sticky = False  # stays open after inserting; focus loss no longer closes it
         self.passive = False  # chat has the keyboard; clicks insert without taking the focus
+        # Keyboard captured by Emojify (keygrab.py): the window never takes the focus at all.
+        self.capture_mode = False
         self._seq = 0  # command counter for the KWin script (see kwin/contents/code/main.js)
         self._anim: QPropertyAnimation | None = None
         self.colors = theme.colors(cfg.window.theme, cfg.window.blur)
@@ -152,6 +203,8 @@ class Picker(QWidget):
         self._build()
         self._enter_down = False
         self._release_timer = QTimer(self, singleShot=True, interval=500, timeout=lambda: self._flush_pending(True))
+        self._placing = False
+        self._moved_timer = QTimer(self, singleShot=True, interval=400, timeout=self._report_move)
         self.apply_config()
 
     # -- construction ---------------------------------------------------------
@@ -164,7 +217,7 @@ class Picker(QWidget):
         header = QHBoxLayout()
         header.setSpacing(6)
         self._search_action = None
-        self.search = QLineEdit(self)
+        self.search = SearchField(self)
         self.search.setPlaceholderText(_("Buscar emoji…"))
         self.search.textChanged.connect(self.refresh)
         self.search.installEventFilter(self)  # keys, and clicks while passive
@@ -310,6 +363,7 @@ class Picker(QWidget):
                 padding: 4px 8px; selection-background-color: {rgba(c.accent)};
             }}
             QLineEdit:focus {{ border: 1px solid {rgba(c.accent)}; }}
+            QLineEdit[captured="true"] {{ border: 1px solid {rgba(c.accent)}; }}
             QToolButton {{ border: none; border-radius: 8px; background: transparent; padding: 0; }}
             QToolButton:hover {{ background: {rgba(c.hover)}; }}
             QToolButton:checked {{ background: {rgba(c.selected)}; }}
@@ -365,6 +419,8 @@ class Picker(QWidget):
         else:
             self.view = view
         self.refresh()
+        if WINDOWS:
+            self._place()
         if self.cfg.window.animations:
             effect = QGraphicsOpacityEffect(self)
             effect.setOpacity(0.0)
@@ -377,7 +433,8 @@ class Picker(QWidget):
             self._anim.finished.connect(lambda: self.setGraphicsEffect(None))
         self.show()
         self.raise_()
-        self.activateWindow()
+        if not self.capture_mode:
+            self.activateWindow()
         self.search.setFocus()
         self._apply_blur()
         if self._anim:
@@ -385,6 +442,39 @@ class Picker(QWidget):
             self._anim = None
         # The compositor sends the clipboard offer shortly after we get the focus.
         QTimer.singleShot(150, self.shown.emit)
+
+    def _place(self) -> None:
+        """Windows: flags and position are ours to set (on Plasma the KWin script does it)."""
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        if not self.cfg.window.show_in_taskbar:
+            flags |= Qt.WindowType.Tool
+        if self.capture_mode:
+            flags |= Qt.WindowType.WindowDoesNotAcceptFocus  # WS_EX_NOACTIVATE, like the on-screen keyboard
+        if self.windowFlags() != flags:
+            self.setWindowFlags(flags)
+        self.adjustSize()
+        pos, _screen = placement.position((self.width(), self.height()), SHADOW, self.cfg.window.position,
+                                          self.cfg.window.pinned, self.st.pinned_pos)
+        self._placing = True
+        self.move(pos)
+        self._placing = False
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        if WINDOWS and self.isVisible() and not self._placing:
+            self._moved_timer.start()  # dragged: remember where, once it stops
+
+    def _report_move(self) -> None:
+        where = placement.relative(self.frameGeometry())
+        if where:
+            self.moved.emit(where[0], str(where[1][0]), str(where[1][1]))
+
+    def hideEvent(self, event) -> None:
+        if WINDOWS:
+            self._report_move()
+        super().hideEvent(event)
+        self.search.set_captured(False)
+        self.hidden.emit()
 
     def dismiss(self) -> None:
         """Close without inserting."""
@@ -398,7 +488,7 @@ class Picker(QWidget):
         pins = ";".join(f"{screen}={x},{y}" for screen, (x, y) in self.st.pinned_pos.items())
         if command:
             self._seq += 1
-        focus = "nofocus" if self.passive else "focus"
+        focus = "nofocus" if self.passive or self.capture_mode else "focus"
         self.setWindowTitle(f"{PICKER_CAPTION}|{w.position}|{int(w.pinned)}|{pins}|{int(w.show_in_taskbar)}|"
                             f"{focus}|{self._seq}:{command}")
 
@@ -467,6 +557,8 @@ class Picker(QWidget):
     def refresh(self) -> None:
         self.tone_popup.hide()
         query = self.search.text()
+        if query:
+            log("search", query)
         langs = self.cfg.general.languages
         empty_msg = ""
         if query.strip():
@@ -493,6 +585,7 @@ class Picker(QWidget):
             checked = gi
         for view, btn in self.cat_buttons.items():
             btn.setChecked(view == checked)
+        self.grid.model_.locales = langs
         self.grid.set_items(items, 0)
         self.empty.setText(empty_msg)
         self.empty.setGeometry(self.grid.rect())
@@ -635,7 +728,7 @@ class Picker(QWidget):
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if obj is self.search and event.type() == QEvent.Type.MouseButtonPress and self.passive:
-            self.focus_self()  # clicking the search box asks for the keyboard again
+            self.want_keyboard.emit()  # clicking the search box asks for the keyboard again
         if obj is self.search and event.type() == QEvent.Type.KeyPress:
             return self._key_press(event)  # type: ignore[arg-type]
         if obj is self.search and event.type() == QEvent.Type.KeyRelease:
@@ -670,8 +763,11 @@ class Picker(QWidget):
             return True
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if not ev.isAutoRepeat() and self._pending is None:
-                self._enter_down = True
-                self._choose(mods, from_key=True)
+                if self.capture_mode:
+                    self._choose(mods, from_key=False)  # the chat can't see our keys: insert right away
+                else:
+                    self._enter_down = True
+                    self._choose(mods, from_key=True)
             return True
         if key == Qt.Key.Key_Space and not self.search.text():
             self._show_tones()
@@ -722,9 +818,10 @@ class Picker(QWidget):
         row = self.grid.current_row()
         self.refresh()
         self.grid.select(row)
-        if enter:
+        from_key = enter and not self.capture_mode
+        if from_key:
             self._enter_down = True  # commit when Enter is released, like a normal Enter
-        self._choose(modifiers, from_key=enter, text=variant)
+        self._choose(modifiers, from_key=from_key, text=variant)
 
     # -- moving the frameless window -------------------------------------------
 

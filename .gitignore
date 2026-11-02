@@ -6,3 +6,6 @@ dist/
 packaging/src/
 packaging/pkg/
 packaging/*.pkg.tar.*
+emojify/resources/fonts/
+packaging/windows/emojify.ico
+e2e-*/

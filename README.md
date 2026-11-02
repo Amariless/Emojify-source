@@ -1,20 +1,34 @@
 # Emojify
 
-Selector de emojis para **KDE Plasma** (probado en CachyOS, Plasma 6.8, Wayland) que se abre con
-**Meta+.** y **inserta el emoji directamente** en la ventana que tenía el foco: WhatsApp Web, Discord,
-Telegram, el navegador, la terminal… Sin copiar y pegar a mano.
+Selector de emojis para **KDE Plasma** y **Windows** que se abre con **Meta+.** (Win+. en Windows) e
+**inserta el emoji directamente** en la ventana donde estás escribiendo: WhatsApp, Discord, Telegram, el
+navegador, la terminal… Sin copiar y pegar a mano.
 
-- Abre al instante: la app queda residente y el atajo lo atiende KWin.
+- Abre al instante: la app queda residente.
+- Funciona como un **teclado en pantalla**: el chat nunca pierde el foco. Mientras el selector está abierto,
+  lo que escribes va al buscador y ninguna tecla llega al chat, así que poner muchos emojis seguidos (aunque
+  aprietes Enter muy rápido) **nunca envía el mensaje** por error.
 - Muestra tus **recientes** al abrir.
-- Escribes y busca: el campo siempre tiene el foco. Busca en **español, español latinoamericano e inglés
-  a la vez** ("corazón" = "heart"), sin importar mayúsculas ni tildes y con tolerancia a errores ("corzon").
-- Flechas para moverte, Enter para insertar, Esc para cerrar.
-- Tonos de piel, secuencias ZWJ y banderas. Oculta lo que tu fuente no puede dibujar.
-- Funciona 100 % sin conexión; `emojify --update` descarga datos nuevos cuando quieras.
+- Busca en **español, español latinoamericano e inglés a la vez** ("corazón" = "heart"), sin importar
+  mayúsculas ni tildes y con tolerancia a errores ("corzon").
+- Tonos de piel (Espacio), secuencias ZWJ y banderas. Oculta lo que tu fuente no puede dibujar.
+- Funciona 100 % sin conexión. Una vez al día busca datos nuevos de emojis y avisa solo si hay emojis nuevos.
 
 ## Instalación
 
-### Opción A: script de usuario (recomendado para probar)
+### Windows 10 / 11
+
+Descarga `Emojify-<versión>-windows-setup.exe` de la
+[página de descargas](https://github.com/Amariless/Emojify-releases/releases/latest) y ejecútalo. Se instala
+solo para tu usuario (no pide permisos de administrador), arranca con Windows y queda en la bandeja del
+sistema. También hay una versión portable (`.zip`). Se desinstala desde *Configuración → Aplicaciones*.
+
+**Win+.** abre Emojify en lugar del panel de emojis de Windows. Si prefieres otro atajo, cámbialo en los
+ajustes de Emojify.
+
+### Linux (KDE Plasma 6)
+
+#### Opción A: script de usuario (recomendado para probar)
 
 ```bash
 ./install.sh
@@ -36,7 +50,7 @@ Qué hace:
 
 Para desinstalar: `./uninstall.sh` (añade `--purge` para borrar también ajustes e historial).
 
-### Opción B: paquete (PKGBUILD)
+#### Opción B: paquete (PKGBUILD)
 
 ```bash
 cd packaging
@@ -59,10 +73,11 @@ No mezcles las dos opciones. Si ya usaste `install.sh`, primero ejecuta `./unins
 
 | Tecla | Acción |
 |---|---|
-| **Meta+.** | Abrir / cerrar el selector (configurable) |
+| **Meta+.** (Win+. en Windows) | Abrir / cerrar el selector (configurable) |
 | Escribir | Buscar (no hace falta hacer clic) |
 | ← ↑ → ↓, RePág/AvPág | Moverse por la cuadrícula, incluso mientras escribes |
 | **Enter** / clic | Insertar el emoji al instante (y cerrar, si "Cerrar la ventana" está activado) |
+| Pasar el ratón | Muestra el nombre del emoji |
 | **Shift+Enter** / Shift+clic | Lo contrario: insertar sin cerrar, o insertar y cerrar |
 | Esc | Limpiar la búsqueda o cerrar (en ese orden) |
 | Tab / Shift+Tab, **Shift+← / Shift+→** | Pestaña anterior / siguiente (Recientes, Favoritos, categorías) |
@@ -71,23 +86,16 @@ No mezcles las dos opciones. Si ya usaste `install.sh`, primero ejecuta `./unins
 | Ctrl+0 … Ctrl+5 | Tono de piel: amarillo, claro … oscuro |
 | Ctrl+, | Ajustes |
 
-**Modo "seguir abierta"** (`close_on_select = false`) funciona de dos maneras:
+**Modo "seguir abierta"** (`close_on_select = false`, el predeterminado): cada Enter o clic inserta al
+instante y el selector sigue abierto, así que puedes poner varios seguidos, moverte con las flechas o buscar
+otro. Si haces **clic en el chat** para seguir escribiendo, el teclado vuelve al chat y los clics en los emojis
+siguen insertando. Para volver a buscar, haz clic en el buscador o pulsa Meta+..
 
-- **Con el teclado en el buscador**: cada Enter inserta al instante y el teclado vuelve solo al buscador,
-  así que puedes poner varios seguidos, moverte con las flechas o buscar otro. Para pegar, el chat tiene el
-  foco unos 60 ms. Mientras tanto Emojify **retiene el teclado físico**: las teclas que pulses en ese
-  instante, por ejemplo otro Enter, no llegan al chat (no se envía el mensaje); se aplican al buscador
-  justo después. Para esto hace falta `python-evdev` y estar en el grupo `input`.
-- **Como un teclado en pantalla**: si haces clic en el chat para seguir escribiendo, el selector deja de
-  pedir el foco, mediante una regla de KWin. Cada clic en un emoji se inserta en el chat sin quitarle el
-  foco, así que puedes escribir y poner emojis a la vez. Para volver a buscar, haz clic en el buscador o
-  pulsa Meta+..
+Se cierra con ✕, con Esc (con la búsqueda vacía) o con Meta+.. En el modo "cerrar al elegir" también se
+cierra al hacer clic fuera. Alt+Tab, Meta+otra tecla o Meta solo cierran el selector y van al sistema.
 
-Se cierra con ✕, con Esc (con la búsqueda vacía) o con Meta+.. En el modo normal se cierra sola al perder
-el foco.
-
-**Posición**: por defecto aparece sobre la bandeja del sistema, en la esquina del panel de la pantalla
-activa. El botón de **pin** (se ve clavado cuando está activo) la fija: arrástrala por cualquier zona vacía y se abrirá ahí. **Cada pantalla
+**Posición**: por defecto aparece sobre la bandeja del sistema, en la esquina de la barra de tareas de la
+pantalla activa. El botón de **pin** (se ve clavado cuando está activo) la fija: arrástrala por cualquier zona vacía y se abrirá ahí. **Cada pantalla
 recuerda su propia posición**; en una pantalla donde todavía no la fijaste, aparece sobre la bandeja. Con
 clic derecho en el pin eliges "Sobre la bandeja", "Centrada" o "Encima del ratón".
 
@@ -101,35 +109,41 @@ Línea de comandos:
 emojify              alternar el selector (arranca el servicio si no está corriendo)
 emojify --settings   ajustes
 emojify --update     buscar datos nuevos de emojis (--force para descargar igual)
-emojify --setup      (re)configurar la integración con KDE
-emojify --unsetup    quitar la integración con KDE y devolver Meta+. a Plasma
+emojify --setup      (re)configurar la integración con el escritorio
+emojify --unsetup    quitar la integración (en Plasma devuelve Meta+. a su selector)
 emojify --quit       cerrar la instancia residente
 ```
 
 ## Cómo se inserta el emoji (y por qué así)
 
-En Plasma Wayland **ninguna app puede "escribir" texto Unicode en otra ventana**. ydotool y el portal
+**En Windows** es sencillo: un *hook* de teclado de bajo nivel atiende el atajo (antes que el panel de
+emojis del sistema) y, mientras el selector está abierto, manda las teclas al buscador en vez de al chat.
+La ventana del selector no se activa nunca (igual que el teclado en pantalla de Windows), y el emoji se
+escribe en el chat con `SendInput` como caracteres Unicode. El portapapeles no se toca.
+
+**En Plasma Wayland** ninguna app puede "escribir" texto Unicode en otra ventana: ydotool y el portal
 RemoteDesktop/libei solo envían códigos de teclas físicas, no caracteres. La única vía sin portapapeles sería
 un método de entrada (fcitx5/ibus), que reemplaza tu configuración de teclado y no funciona bien en
 Chromium/Electron sin flags. Emojify usa el portapapeles de forma transparente:
 
-1. Al abrir, guarda una copia de lo que tenías en el portapapeles.
-2. Al elegir, pone el emoji en el portapapeles, marcado para que **Klipper no lo guarde en el historial**.
-3. Espera a que sueltes Enter (con el clic no hay espera), así la tecla nunca llega al chat.
-4. Oculta la ventana, o en modo "seguir abierta" le pide a KWin que devuelva el foco al chat. El script de
-   KWin avisa en cuanto la ventana del chat recibe el foco.
-5. Envía **Ctrl+V** con `ydotoold` en ese mismo instante, o **Ctrl+Shift+V** en terminales, con 20 ms de
-   margen porque Konsole ignora un pegado que llega junto con el foco.
-6. En modo "seguir abierta", 60 ms después de que la app leyó el emoji le devuelve el foco al buscador.
-7. Al terminar, **restaura lo que tenías copiado**.
+1. El selector se abre **sin quitarle el foco al chat** (una regla de KWin). Emojify **toma el teclado
+   físico** (evdev) y traduce las teclas con tu distribución de teclado, tildes y teclas muertas incluidas,
+   para el buscador. Por eso ninguna tecla llega al chat mientras eliges.
+2. Al abrir, guarda una copia de lo que tenías en el portapapeles. Lo hace con el protocolo *data-control*
+   de Wayland (el mismo que usa Klipper), que no necesita el foco.
+3. Al elegir, pone el emoji en el portapapeles, marcado para que **Klipper no lo guarde en el historial**.
+4. Envía **Ctrl+V** con `ydotoold`, o **Ctrl+Shift+V** en terminales. Como el chat ya tiene el foco, el
+   emoji aparece en unos 5 ms.
+5. Al terminar, **restaura lo que tenías copiado**. Si eliges varios mientras se pega uno, se pegan juntos.
 
-Medido en esta máquina: entre soltar Enter y que la app recibe el emoji pasan entre 4 y 35 ms.
+Sin el grupo `input` o sin python-evdev, Emojify vuelve al modo anterior: toma el foco y se lo devuelve al
+chat para pegar. Ese modo también funciona, pero es algo más lento y un Enter muy rápido podría llegar al chat.
 
 Si algo falla (ydotoold caído, o la ventana destino no aceptó el pegado), el emoji queda en el portapapeles
-y aparece una notificación. Nunca falla en silencio.
+y aparece una notificación. Nunca falla en silencio. *Ajustes → Inserción → Diagnóstico* muestra qué
+funciona y cómo arreglar lo que no.
 
-Probado en: apps Qt nativas de Wayland, apps XWayland, Konsole, Brave/Chromium y Firefox. También lo
-usaste en WhatsApp Web y Discord.
+Probado en: apps Qt nativas de Wayland, apps XWayland, Konsole, Brave/Chromium y Firefox.
 
 ## Qué toca en KDE
 
@@ -137,10 +151,10 @@ usaste en WhatsApp Web y Discord.
   Registra el atajo, coloca y enfoca la ventana (en Wayland las apps no pueden posicionarse solas),
   devuelve el foco al chat en modo "seguir abierta" y avisa cuándo vuelve el foco. Emojify le manda
   órdenes a través del título de su ventana, porque un script de KWin no puede recibir llamadas D-Bus.
-- **Regla de ventana** "Emojify: no robar el foco al hacer clic" en `kwinrulesrc`. Solo afecta al selector
-  cuando su título contiene `|nofocus|` (modo pasivo). La ves en *Ajustes del sistema → Reglas de ventana*;
-  `emojify --unsetup` la quita.
   Lo ves en *Ajustes del sistema → Gestión de ventanas → Scripts de KWin*.
+- **Regla de ventana** "Emojify: no robar el foco al hacer clic" en `kwinrulesrc`. Solo afecta al selector
+  cuando su título contiene `|nofocus|`. La ves en *Ajustes del sistema → Reglas de ventana*;
+  `emojify --unsetup` la quita.
 - **Atajo**: queda en *Ajustes del sistema → Atajos → KWin → "Emojify: abrir el selector de emojis"*.
   Puedes cambiarlo ahí o en los ajustes de Emojify; los dos se mantienen sincronizados.
 - **Conflicto con el selector de Plasma**: el *Selector de emojis* de Plasma (`plasma-emojier`) usa
@@ -151,7 +165,7 @@ usaste en WhatsApp Web y Discord.
 ## Ajustes
 
 Desde la ventana de ajustes (botón ⚙, `Ctrl+,` o `emojify --settings`) o editando
-`~/.config/emojify/config.toml`. En la ventana, los cambios se guardan con **Aplicar** o **Aceptar**.
+`config.toml` (`~/.config/emojify/` en Linux, `%APPDATA%\Emojify\` en Windows). En la ventana, los cambios se guardan con **Aplicar** o **Aceptar**.
 **Cancelar** los descarta, y al cerrar con ✕ pregunta si quieres guardarlos. Cada sección tiene un botón
 **Restablecer**. Si editas `config.toml` a mano, los cambios se aplican solos al guardar el archivo.
 
@@ -167,7 +181,8 @@ Desde la ventana de ajustes (botón ⚙, `Ctrl+,` o `emojify --settings`) o edit
 | | `recents_max` | Cuántos recientes guardar |
 | insertion | `method` | `paste` (insertar en la ventana) o `clipboard` (solo copiar) |
 | | `keep_in_clipboard` | Dejar el emoji copiado (`false` = restaurar lo que había antes) |
-| | `paste_delay_ms` | Espera extra antes de pegar (0 por defecto; las terminales esperan al menos 20 ms) |
+| | `capture_keyboard` | Linux: el chat conserva el foco y Emojify lee el teclado mientras está abierto (`true` por defecto) |
+| | `paste_delay_ms` | Espera extra antes de pegar (0 por defecto) |
 | | `terminals` | Clases de ventana que pegan con Ctrl+Shift+V |
 | window | `position` | `tray` (sobre la bandeja), `center`, `cursor` (encima del ratón) |
 | | `pinned` | Abrir donde la dejaste al arrastrarla (botón de pin); una posición por pantalla, guardada en `state.json` |
@@ -175,9 +190,11 @@ Desde la ventana de ajustes (botón ⚙, `Ctrl+,` o `emojify --settings`) o edit
 | | `theme` | `system`, `light`, `dark` (por defecto sigue el esquema y el acento de Plasma) |
 | | `emoji_size`, `columns`, `rows` | Tamaño de la cuadrícula |
 | | `animations`, `blur` | Animación al abrir y fondo translúcido con desenfoque de KWin |
-| system | `autostart`, `tray_icon`, `check_updates` | Inicio con la sesión, icono en la bandeja (desactivado por defecto), búsqueda diaria de datos nuevos |
+| system | `autostart`, `tray_icon` | Inicio con la sesión; icono en la bandeja (por defecto solo en Windows) |
+| | `check_updates`, `check_app_updates` | Búsqueda diaria de datos de emojis nuevos y de versiones nuevas de Emojify |
 
-Historial y favoritos: `~/.local/share/emojify/state.json`. El botón *Borrar historial* está en Ajustes → General.
+Historial y favoritos: `state.json` (`~/.local/share/emojify/` o `%LOCALAPPDATA%\Emojify\`). Los errores
+inesperados quedan en `emojify.log`, en la misma carpeta. El botón *Borrar historial* está en Ajustes → General.
 
 ## Datos e idiomas
 
@@ -206,10 +223,12 @@ heredan del idioma padre (`es-419` → `es`).
 | Plasma 6 en X11 | Debería funcionar: KWin, ydotool y el portapapeles se comportan igual (sin probar) |
 | Plasma 5 (Debian 12, Kubuntu 22.04/24.04) | No: el script de KWin usa la API de Plasma 6 |
 | GNOME, Sway, Hyprland, otros | No: el atajo, la posición y el foco dependen del script de KWin |
-| Windows / macOS | No: todo depende de KWin. Windows ya trae su selector con Win+. |
+| Windows 10 / 11 (64 bits) | Instalador o portable. Se prueba en Windows 11 automáticamente en cada versión |
+| macOS | No |
 
 Requisitos: Python ≥ 3.11, PySide6 ≥ 6.5, ydotool ≥ 1.0 (la versión 0.1.x de Debian 12 no sirve),
-`kwriteconfig6`, `dbus-send` y una fuente de emojis a color. Opcional: `python-evdev`.
+`kwriteconfig6`, `dbus-send` y una fuente de emojis a color. Recomendado: `python-evdev` y estar en el
+grupo `input` (para que el chat no pierda el foco). Windows: nada, el instalador lo trae todo.
 
 ## Solución de problemas
 
@@ -250,6 +269,13 @@ si pegas la bandera a mano. En los cuadros de texto normales se borra entera.
 el portapapeles se comportan igual, aunque no lo probé. Fuera de KDE no funcionan el atajo ni la posición,
 porque dependen del script de KWin.
 
+**El chat pierde el foco al abrir Emojify** (Linux). Falta la captura del teclado: mira *Ajustes →
+Inserción → Diagnóstico*. Normalmente basta con `sudo usermod -aG input $USER` y volver a iniciar sesión.
+
+**Windows: Win+. sigue abriendo el panel de Windows.** Emojify no está corriendo (búscalo en el menú Inicio)
+o un programa con permisos de administrador tiene el foco: Windows no deja que una app normal lea el teclado
+de una ventana de administrador.
+
 **Registros** (con `EMOJIFY_DEBUG=1` en el servicio se ven los tiempos de cada paso):
 
 ```bash
@@ -265,11 +291,16 @@ emojify/
   search.py      normalización, índice, ranking y tolerancia a errores
   config.py      config.toml (lectura, validación, escritura comentada)
   state.py       recientes, conteo de uso, favoritos
-  insert.py      portapapeles + ydotoold + restauración
-  kde.py         script KWin, atajos (kglobalaccel), notificaciones, autoinicio
-  app.py         servicio residente, D-Bus org.emojify.Emojify, bandeja, actualizaciones
+  app.py         servicio residente, bandeja, actualizaciones, flujo de inserción
+  desktop.py     elige la integración del sistema: kde.py o win.py
+  insert.py      Linux: portapapeles + ydotoold + restauración
+  wlclip.py      Linux: portapapeles sin foco (protocolo Wayland data-control)
+  keygrab.py     Linux: captura del teclado (evdev) y traducción (xkbcommon)
+  kde.py         Linux: script KWin, atajos (kglobalaccel), notificaciones, autoinicio
+  winhook.py     Windows: hooks de teclado/ratón, atajo, SendInput
+  win.py, ipc.py Windows: notificaciones, autoinicio, instancia única
+  appupdate.py   aviso de versiones nuevas
   i18n.py        traducciones de la interfaz (catálogos en locales/*.json, textos fuente en español)
-  keygrab.py     retención breve del teclado (evdev) y reenvío al buscador (xkbcommon)
   ui/            selector (picker.py), cuadrícula, ajustes, estilo común (chrome.py), iconos, tema, efectos
   kwin/          script de KWin (atajo, posición, foco)
 ```
@@ -279,6 +310,9 @@ Tests (`pacman -S python-pytest`):
 ```bash
 QT_QPA_PLATFORM=offscreen python -m pytest
 ```
+
+La build de Windows (PyInstaller + Inno Setup) y una prueba de extremo a extremo en un escritorio
+Windows real corren en GitHub Actions (`.github/workflows/build.yml`, `tools/win_e2e.py`).
 
 Ejecutar sin instalar, desde el repo:
 
@@ -293,4 +327,5 @@ Emojibase (MIT) y Unicode CLDR (licencia Unicode).
 
 - Icono de la app: [Sofyan Rofiq](https://www.flaticon.es/autores/sofyan-rofiq) (Flaticon).
 - Datos: [Emojibase](https://emojibase.dev) y [Unicode CLDR](https://cldr.unicode.org).
-- Emojis: Noto Color Emoji (Google).
+- Emojis: Noto Color Emoji (Google) en Linux; en Windows, [Twemoji](https://github.com/mozilla/twemoji-colr)
+  (Twitter/X, CC-BY 4.0).

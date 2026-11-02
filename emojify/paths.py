@@ -1,8 +1,9 @@
-"""XDG locations used by the app."""
+"""Where the app keeps its files (XDG on Linux, %APPDATA% / %LOCALAPPDATA% on Windows)."""
 
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from . import APP_ID
@@ -13,9 +14,14 @@ def _xdg(var: str, default: str) -> Path:
     return Path(value) if value and os.path.isabs(value) else Path.home() / default
 
 
-CONFIG_DIR = _xdg("XDG_CONFIG_HOME", ".config") / APP_ID
-DATA_DIR = _xdg("XDG_DATA_HOME", ".local/share") / APP_ID
-CACHE_DIR = _xdg("XDG_CACHE_HOME", ".cache") / APP_ID
+if sys.platform == "win32":
+    CONFIG_DIR = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Emojify"
+    DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Emojify"
+    CACHE_DIR = DATA_DIR / "cache"
+else:
+    CONFIG_DIR = _xdg("XDG_CONFIG_HOME", ".config") / APP_ID
+    DATA_DIR = _xdg("XDG_DATA_HOME", ".local/share") / APP_ID
+    CACHE_DIR = _xdg("XDG_CACHE_HOME", ".cache") / APP_ID
 
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 STATE_FILE = DATA_DIR / "state.json"

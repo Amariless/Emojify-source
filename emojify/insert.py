@@ -1,14 +1,16 @@
-"""Inserting text into the previously focused window.
+"""Inserting text into the window that has the keyboard (Linux).
 
 KDE Wayland has no API to type arbitrary Unicode into another app, so we:
-1. put the emoji on the clipboard while our window still has focus (tagged so
-   Klipper keeps it out of the history),
-2. hide our window; KWin returns focus to the previous window and our KWin
-   script reports that activation,
+1. remember the user's clipboard and put the emoji there (tagged so Klipper keeps it
+   out of the history), through data-control, which works without the focus,
+2. if the picker had the focus, give it back to the chat (normally it never takes it:
+   see keygrab.py),
 3. send Ctrl+V (Ctrl+Shift+V in terminals) through ydotoold's uinput device,
 4. once the target has actually read the clipboard, restore the previous
    clipboard content (or keep the emoji, if configured).
+Emojis chosen while a paste is in flight are pasted together right after it.
 If something fails the emoji stays on the clipboard and the user is notified.
+Without data-control, Qt's clipboard is used (it needs the picker to have the focus).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from .config import Config
 from .debug import log
 from .i18n import _
 from .paths import runtime_dir
+from .wlclip import DataControl
 
 KLIPPER_HINT = "x-kde-passwordManagerHint"
 TEXT_FORMATS = ("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT")
@@ -125,12 +128,12 @@ def set_clipboard_text(text: str) -> None:
 
 
 class Inserter(QObject):
-    """Inserts emojis one after another into the focused window.
+    """Inserts emojis one after another into the window that has the keyboard.
 
-    `insert()` is called while our window is focused. The caller then hides the picker or
-    asks KWin to focus the target, and forwards KWin's activation report to
-    `target_activated()`. Emojis chosen while a paste is still running are queued and pasted
-    right after it, while the target keeps the focus.
+    `insert(focused=True)`: the target already has the keyboard (the picker never took it).
+    `insert(focused=False)`: called while the picker has the focus; the caller then hides
+    the picker or asks KWin to focus the target, and forwards KWin's activation report to
+    `target_activated()`.
     """
 
     finished = Signal(bool, str)  # whole batch done: success, message for the user (empty on success)
@@ -142,18 +145,25 @@ class Inserter(QObject):
     READ_TIMEOUT_MS = 1500  # target did not paste -> assume failure
     RESTORE_DELAY_MS = 150  # let the target finish reading before we swap the clipboard
     REFOCUS_DELAY_MS = 60  # the target must keep the focus until it finished pasting (Chromium needs ~10 ms)
+    PASTE_GAP_MS = 40  # between two pastes into the same window (Chromium drops overlapping pastes)
+    SETTLE_MS = 4  # clipboard managers read a new clipboard within a few ms (see DataControl.set)
 
     IDLE, WAIT_FOCUS, PASTING, RESTORE = range(4)
 
-    def __init__(self, cfg: Config, picker_active: Callable[[], bool] = lambda: False) -> None:
+    def __init__(self, cfg: Config, picker_active: Callable[[], bool] = lambda: False,
+                 clip: DataControl | None = None) -> None:
         super().__init__()
         self.cfg = cfg
         self.picker_active = picker_active
+        self.dc = clip if clip is not None and clip.available else None
         self.ydotool = Ydotool()
         self._state = self.IDLE
         self._text = ""
         self._queue: list[str] = []
-        self._saved: QMimeData | None = None
+        self._saved: QMimeData | dict[str, bytes] | None = None
+        self._snapshotting = False
+        self._focused = False
+        self._keys_sent = False
         self._terminal = False
         self._activation_timer = QTimer(self, singleShot=True, timeout=lambda: self._paste(None))
         self._read_timer = QTimer(self, singleShot=True, timeout=self._read_timeout)
@@ -164,21 +174,55 @@ class Inserter(QObject):
         """A paste is in flight (the target window has, or is getting, the focus)."""
         return self._state in (self.WAIT_FOCUS, self.PASTING)
 
+    # -- clipboard ------------------------------------------------------------------
+
     def snapshot(self) -> None:
-        """Remember the user's clipboard. Called right after the picker shows (we need focus
-        to read it), so choosing an emoji doesn't wait for slow clipboard owners."""
-        if self._state != self.IDLE or self.cfg.insertion.keep_in_clipboard or self.cfg.insertion.method != "paste":
+        """Remember the user's clipboard (in the background), to put it back after pasting."""
+        if (self._state != self.IDLE or self._snapshotting or self.cfg.insertion.keep_in_clipboard
+                or self.cfg.insertion.method != "paste"):
             return
-        self._saved = _copy_mime(QGuiApplication.clipboard().mimeData())
-        log("clipboard snapshot", len(self._saved.formats()) if self._saved else 0, "formats")
+        if self.dc is not None:
+            self._snapshotting = True
+            self.dc.snapshot(self._got_snapshot)
+        else:
+            self._saved = _copy_mime(QGuiApplication.clipboard().mimeData())
+            log("clipboard snapshot", len(self._saved.formats()) if self._saved else 0, "formats")
+
+    def _got_snapshot(self, data: dict[str, bytes]) -> None:
+        self._snapshotting = False
+        self._saved = data
+        log("clipboard snapshot", len(data), "formats")
+
+    def _offer(self, text: str) -> None:
+        self._text = text
+        self._keys_sent = False
+        if self.dc is not None:
+            raw = text.encode()
+            data = {fmt: raw for fmt in TEXT_FORMATS}
+            data[KLIPPER_HINT] = b"secret"
+            if self.dc.set(data, self._on_send, settle_ms=self.SETTLE_MS):
+                return
+        QGuiApplication.clipboard().setMimeData(_EmojiMime(text, self._on_read, secret=True))
+
+    def _on_send(self, mime: str) -> None:
+        log("clipboard read:", mime, "after keys" if self._keys_sent else "before keys")
+        if mime in TEXT_FORMATS:
+            self._on_read()
+
+    def set_plain(self, text: str) -> None:
+        """Plain copy (it shows up in Klipper's history)."""
+        if self.dc is not None and self.dc.set({fmt: text.encode() for fmt in TEXT_FORMATS}):
+            return
+        set_clipboard_text(text)
 
     def _is_terminal(self, window_class: str) -> bool:
         return window_class.lower() in {c.lower() for c in self.cfg.insertion.terminals}
 
+    # -- pasting --------------------------------------------------------------------
+
     def insert(self, text: str, target_class: str, focused: bool = False) -> None:
-        """`focused`: the target already has the keyboard (passive picker), paste right away."""
         if self.cfg.insertion.method == "clipboard":
-            set_clipboard_text(text)
+            self.set_plain(text)
             self.finished.emit(True, "")
             return
         if self.busy:
@@ -186,26 +230,23 @@ class Inserter(QObject):
             self._queue.append(text)
             return
         if not self.ydotool.available():
-            set_clipboard_text(text)
+            self.set_plain(text)
             self.finished.emit(False, _("ydotoold no está disponible: el emoji quedó en el portapapeles."))
             return
-        log("insert", text, "target", target_class)
+        log("insert", text, "target", target_class, "focused" if focused else "after focus change")
         self._restore_timer.stop()  # still holding the user's original clipboard from the last batch
         if self.cfg.insertion.keep_in_clipboard:
             self._saved = None
         elif self._saved is None:
-            self.snapshot()
+            self.snapshot()  # requests the data before we replace it
         self._terminal = self._is_terminal(target_class)
+        self._focused = focused
         self._offer(text)
         if focused:
             self._paste(target_class)
             return
         self._state = self.WAIT_FOCUS
         self._activation_timer.start(self.ACTIVATION_TIMEOUT_MS)
-
-    def _offer(self, text: str) -> None:
-        self._text = text
-        QGuiApplication.clipboard().setMimeData(_EmojiMime(text, self._on_read, secret=True))
 
     def target_activated(self, window_class: str) -> None:
         """KWin reports that a window other than the picker got the focus."""
@@ -219,7 +260,7 @@ class Inserter(QObject):
         if window_class:
             self._terminal = self._is_terminal(window_class)
         delay = max(0, self.cfg.insertion.paste_delay_ms)
-        if self._terminal:
+        if self._terminal and not self._focused:
             delay = max(delay, self.TERMINAL_MIN_DELAY_MS)
         self._state = self.PASTING
         if delay:
@@ -230,7 +271,7 @@ class Inserter(QObject):
     def _send_keys(self) -> None:
         if self._state != self.PASTING:
             return
-        if self.picker_active():
+        if not self._focused and self.picker_active():
             # A click on the picker took the focus back: paste only once the target has it again.
             self._state = self.WAIT_FOCUS
             self._activation_timer.start(self.ACTIVATION_TIMEOUT_MS)
@@ -242,36 +283,54 @@ class Inserter(QObject):
         except OSError as exc:
             self._fail(_("No se pudo simular el pegado ({error}).").format(error=exc.strerror or exc))
             return
+        self._keys_sent = True
         log("keys sent", self._text)
         self._read_timer.start(self.READ_TIMEOUT_MS)
 
     def _on_read(self) -> None:
-        if self._state != self.PASTING or not self._read_timer.isActive():
+        if self._state != self.PASTING or not self._keys_sent or not self._read_timer.isActive():
             return
         self._read_timer.stop()
         log("target read clipboard", self._text)
         if self._queue:
-            # The target still has the focus: offer the next emoji and paste again.
-            QTimer.singleShot(self.REFOCUS_DELAY_MS, self._next)  # Chromium drops a paste that overlaps the previous one
+            # Still in the target: paste everything chosen meanwhile at once.
+            QTimer.singleShot(self.PASTE_GAP_MS if self._focused else self.REFOCUS_DELAY_MS, self._next)
             return
         self._state = self.RESTORE
         self._restore_timer.start(self.RESTORE_DELAY_MS)
-        # Chromium drops a paste if the window loses the focus while it is still inserting.
-        QTimer.singleShot(self.REFOCUS_DELAY_MS, self.batch_done.emit)
+        if self._focused:
+            self.batch_done.emit()
+        else:
+            # Chromium drops a paste if the window loses the focus while it is still inserting.
+            QTimer.singleShot(self.REFOCUS_DELAY_MS, self.batch_done.emit)
 
     def _next(self) -> None:
-        self._offer(self._queue.pop(0))
+        if self._state != self.PASTING:
+            return
+        text = "".join(self._queue)
+        self._queue.clear()
+        self._offer(text)
         self._send_keys()
 
     def _restore(self) -> None:
         if self._state != self.RESTORE:
             return
+        if self._snapshotting:
+            self._restore_timer.start(50)  # the user's clipboard is still being read
+            return
         self._state = self.IDLE
+        saved, self._saved = self._saved, None
+        log("restore clipboard", "keep emoji" if self.cfg.insertion.keep_in_clipboard else
+            f"{len(saved)} formats" if saved is not None else "nothing saved")
         if self.cfg.insertion.keep_in_clipboard:
-            set_clipboard_text(self._text)  # plain copy, so it also shows up in Klipper's history
-        elif self._saved is not None:
-            QGuiApplication.clipboard().setMimeData(self._saved)
-        self._saved = None
+            self.set_plain(self._text)
+        elif isinstance(saved, dict):
+            if saved:
+                self.dc.set(saved)
+            else:
+                self.dc.clear()  # it was empty
+        elif saved is not None:
+            QGuiApplication.clipboard().setMimeData(saved)
         self.finished.emit(True, "")
 
     def _read_timeout(self) -> None:
@@ -285,6 +344,6 @@ class Inserter(QObject):
         self._saved = None
         text = self._text + "".join(self._queue)
         self._queue.clear()
-        set_clipboard_text(text)
+        self.set_plain(text)
         self.batch_done.emit()
         self.finished.emit(False, message)

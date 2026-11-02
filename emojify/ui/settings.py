@@ -13,10 +13,12 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from .. import __version__, builder, config, i18n, kde, paths, state
+from .. import __version__, builder, config, i18n, paths, state
+from ..desktop import WINDOWS, backend as desk
 from ..i18n import _
 from ..emojidata import TONE_SWATCHES
 from . import icons, theme
+from .fontcheck import emoji_family
 from .chrome import SHADOW, CardDialog, CardMixin, ResizeGrip, Switch, TitleBar, stylesheet
 from .picker import TONE_NAMES
 
@@ -101,10 +103,10 @@ class SettingsWindow(CardMixin, QWidget):
     def load(self) -> None:
         """(Re)build from the live config, e.g. after edits to config.toml."""
         self.draft = copy.deepcopy(self.app.cfg)
-        current = kde.get_shortcut()
-        if current and kde.key_text(current[0]) != self.draft.general.shortcut:
+        current = desk.get_shortcut()
+        if current and desk.key_text(current[0]) != self.draft.general.shortcut:
             # Changed in System Settings: KDE wins, mirror it into config.toml.
-            self.app.cfg.general.shortcut = self.draft.general.shortcut = kde.key_text(current[0])
+            self.app.cfg.general.shortcut = self.draft.general.shortcut = desk.key_text(current[0])
             self.app._applied["general"]["shortcut"] = self.draft.general.shortcut
             self.app.save_config()
         self.colors = theme.colors(self.app.cfg.window.theme, self.app.cfg.window.blur)
@@ -311,7 +313,8 @@ class SettingsWindow(CardMixin, QWidget):
         seq.setMinimumWidth(200)
         seq.keySequenceChanged.connect(
             lambda ks: self._set("general", "shortcut")(ks.toString(QKeySequence.SequenceFormat.PortableText)))
-        self._row(_("Atajo global"), seq, _("Si otro programa lo usa, se le quita al aplicar y se avisa."))
+        self._row(_("Atajo global"), seq, _("En Windows, Win+. reemplaza al panel de emojis del sistema.") if WINDOWS
+                  else _("Si otro programa lo usa, se le quita al aplicar y se avisa."))
 
         self._section(_("Al abrir"))
         self._row(_("Mostrar"), self._combo(OPEN_VIEW_LABELS, "general", "open_view"))
@@ -368,37 +371,44 @@ class SettingsWindow(CardMixin, QWidget):
         i = self.draft.insertion
         self._section(_("Cómo se inserta"))
         self._row(_("Método"), self._combo(METHOD_LABELS, "insertion", "method"))
-        self._row(_("Dejar el emoji en el portapapeles"), self._switch("insertion", "keep_in_clipboard"),
-                  _("Desactivado: después de insertar se restaura lo que tenías copiado."))
-        self._row(_("Espera extra antes de pegar"), self._spin(0, 1000, "insertion", "paste_delay_ms", " ms"),
-                  _("0 = inmediato. Súbela solo si una app concreta no recibe el emoji."))
+        if WINDOWS:
+            self._row(_("Copiar también al portapapeles"), self._switch("insertion", "keep_in_clipboard"),
+                      _("El emoji se escribe directamente; el portapapeles no se toca salvo que actives esto."))
+        else:
+            self._row(_("Dejar el emoji en el portapapeles"), self._switch("insertion", "keep_in_clipboard"),
+                      _("Desactivado: después de insertar se restaura lo que tenías copiado."))
+            self._row(_("Capturar el teclado"), self._switch("insertion", "capture_keyboard"),
+                      _("El chat no pierde el foco mientras eliges: es más rápido y ninguna tecla llega al chat."))
+            self._row(_("Espera extra antes de pegar"), self._spin(0, 1000, "insertion", "paste_delay_ms", " ms"),
+                      _("0 = inmediato. Súbela solo si una app concreta no recibe el emoji."))
 
-        self._section(_("Terminales"))
-        self._note(_("Clases de ventana que pegan con Ctrl+Shift+V (una por línea)"))
-        terms = QPlainTextEdit("\n".join(i.terminals))
-        terms.setFixedHeight(200)
-        terms.textChanged.connect(lambda: self._set("insertion", "terminals")(
-            [t.strip() for t in terms.toPlainText().splitlines() if t.strip()]))
-        self._card.addWidget(terms)
-        self._card.addWidget(ResizeGrip(terms, self.colors))
+            self._section(_("Terminales"))
+            self._note(_("Clases de ventana que pegan con Ctrl+Shift+V (una por línea)"))
+            terms = QPlainTextEdit("\n".join(i.terminals))
+            terms.setFixedHeight(200)
+            terms.textChanged.connect(lambda: self._set("insertion", "terminals")(
+                [t.strip() for t in terms.toPlainText().splitlines() if t.strip()]))
+            self._card.addWidget(terms)
+            self._card.addWidget(ResizeGrip(terms, self.colors))
 
-        self._section(_("Teclado virtual (ydotoold)"))
-        status = QLabel()
-        test = QPushButton(_("Comprobar"))
+        self._section(_("Diagnóstico"))
+        rows = []
+        for what, _ok, _fix in self.app.diagnostics():
+            label = QLabel()
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self._row(what, label)
+            rows.append(label)
 
         def check() -> None:
-            ok = self.app.inserter.ydotool.available()
-            color = "#3fb950" if ok else "#e5484d"
-            text = _("Funciona") if ok else _("No responde") + ": systemctl --user enable --now ydotool"
-            status.setText(f'<span style="color:{color}">●</span>&nbsp; {text}')
+            for label, (_what, ok, fix) in zip(rows, self.app.diagnostics()):
+                color = "#3fb950" if ok else "#e5484d"
+                text = _("Funciona") if ok else fix
+                label.setText(f'<span style="color:{color}">●</span>&nbsp; {text}')
+        test = QPushButton(icons.icon("refresh", self.colors.text), " " + _("Comprobar de nuevo"))
         test.clicked.connect(check)
+        self._row("", test)
         check()
-        row = QWidget()
-        h = QHBoxLayout(row)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.addWidget(status)
-        h.addWidget(test)
-        self._row(_("Estado"), row)
 
     def _build_window(self) -> None:
         self._section(_("Posición"))
@@ -413,7 +423,8 @@ class SettingsWindow(CardMixin, QWidget):
         self._row(_("Columnas"), self._spin(4, 20, "window", "columns"))
         self._row(_("Filas"), self._spin(2, 15, "window", "rows"))
         self._row(_("Animaciones"), self._switch("window", "animations"))
-        self._row(_("Fondo translúcido con desenfoque"), self._switch("window", "blur"))
+        if not WINDOWS:
+            self._row(_("Fondo translúcido con desenfoque"), self._switch("window", "blur"))
 
     def _build_system(self) -> None:
         self._section(_("Sesión"))
@@ -422,6 +433,8 @@ class SettingsWindow(CardMixin, QWidget):
         self._row(_("Icono en la bandeja del sistema"), self._switch("system", "tray_icon"))
         self._section(_("Datos de emojis"))
         self._row(_("Buscar datos nuevos"), self._switch("system", "check_updates"), _("Una vez al día, en segundo plano. Un fallo de red no afecta a la app."))
+        self._row(_("Avisar de nuevas versiones de Emojify"), self._switch("system", "check_app_updates"),
+                  _("Una vez al día; solo avisa una vez por versión."))
         db = self.app.db
         src = db.sources
         origin = _("copia actualizada") if db.path == paths.USER_EMOJI_FILE else _("datos incluidos con la app")
@@ -458,12 +471,60 @@ class SettingsWindow(CardMixin, QWidget):
         name.setObjectName("pageTitle")
         name.setAlignment(Qt.AlignmentFlag.AlignCenter)
         box.addWidget(name)
-        desc = QLabel(_("Selector de emojis para KDE Plasma que inserta el emoji en la ventana activa."))
+        desc = QLabel(_("Selector de emojis que inserta el emoji en la ventana activa."))
         desc.setObjectName("muted")
         desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
         desc.setWordWrap(True)
         box.addWidget(desc)
+        version = QLabel()
+        version.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        version.setTextFormat(Qt.TextFormat.RichText)
+        version.setOpenExternalLinks(True)
+        check = QPushButton(icons.icon("refresh", self.colors.text), " " + _("Buscar actualizaciones"))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(check)
+        row.addStretch(1)
+        box.addSpacing(6)
+        box.addLayout(row)
+        box.addWidget(version)
         self._col.addWidget(card)
+
+        def show(latest: str, newer: bool) -> None:
+            from ..appupdate import RELEASES_PAGE
+
+            check.setEnabled(True)
+            if newer:
+                version.setText(_("Hay una versión nueva: {version}").format(version=latest)
+                                + f' — <a href="{RELEASES_PAGE}">' + _("Descargar") + "</a>")
+            elif latest:
+                version.setText(_("Tienes la versión más reciente."))
+            else:
+                version.setText(_("No se pudo comprobar (¿sin conexión?)."))
+
+        def run() -> None:
+            check.setEnabled(False)
+            version.setText(_("Comprobando…"))
+            self.app.check_app_update(notify=False, done=show)
+        check.clicked.connect(run)
+        if self.app.latest_version:
+            from ..appupdate import is_newer
+            show(self.app.latest_version, is_newer(self.app.latest_version))
+
+        self._section(_("Atajos de teclado"))
+        keys = [
+            (_("Enter / clic"), _("Insertar el emoji")),
+            (_("Shift+Enter / Shift+clic"), _("Insertar y hacer lo contrario de «Cerrar la ventana»")),
+            (_("Flechas, RePág, AvPág"), _("Moverse por los emojis")),
+            (_("Espacio"), _("Elegir el tono de piel del emoji (con la búsqueda vacía)")),
+            (_("Tab, Shift+← / →"), _("Cambiar de categoría")),
+            ("Ctrl+D", _("Añadir o quitar de favoritos")),
+            ("Ctrl+0 … 5", _("Tono de piel por defecto")),
+            ("Ctrl+,", _("Ajustes")),
+            ("Esc", _("Borrar la búsqueda; otra vez, cerrar")),
+        ]
+        for combo, what in keys:
+            self._row(combo, QLabel(what))
 
         self._section(_("Créditos"))
         link = lambda url, text: f'<a href="{url}">{text}</a>'
@@ -471,12 +532,21 @@ class SettingsWindow(CardMixin, QWidget):
             _("Icono de la app: {author} (Flaticon)").format(author=link(ICON_AUTHOR_URL, "Sofyan Rofiq")) + "<br>"
             + _("Datos de emojis: {a} y {b}").format(a=link("https://emojibase.dev", "Emojibase"),
                                                       b=link("https://cldr.unicode.org", "Unicode CLDR")) + "<br>"
-            + _("Emojis: Noto Color Emoji (Google)"))
+            + _("Emojis: {font}").format(font=self._emoji_font_credit(link)))
         credits.setTextFormat(Qt.TextFormat.RichText)
         credits.setOpenExternalLinks(True)
         credits.setWordWrap(True)
         credits.setContentsMargins(0, 8, 0, 8)
         self._card.addWidget(credits)
+
+    @staticmethod
+    def _emoji_font_credit(link) -> str:
+        family = emoji_family()
+        if "twemoji" in family.lower():
+            return link("https://github.com/mozilla/twemoji-colr", "Twemoji") + " (Twitter/X, CC-BY 4.0)"
+        if family == "Noto Color Emoji":
+            return "Noto Color Emoji (Google)"
+        return family
 
     def _clear_history(self) -> None:
         answer = CardDialog.ask(self, self.colors, self.app.icon, _("Borrar historial"),

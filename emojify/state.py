@@ -21,6 +21,7 @@ class State:
     shortcut_conflict_resolved: bool = False
     tone_pref: dict[str, str] = field(default_factory=dict)  # base emoji -> variant chosen with Space
     pinned_pos: dict[str, list[int]] = field(default_factory=dict)  # screen name -> [x, y] on that screen
+    notified_version: str = ""  # newest Emojify release the user was already told about
 
     def record(self, emoji: str, recents_max: int) -> None:
         if emoji in self.recents:
@@ -69,6 +70,8 @@ def load(path: Path = paths.STATE_FILE) -> State:
     if isinstance(pins, dict):
         st.pinned_pos = {str(k): [int(v[0]), int(v[1])] for k, v in pins.items()
                          if isinstance(v, list) and len(v) == 2 and all(isinstance(n, int) for n in v)}
+    if isinstance(data.get("notified_version"), str):
+        st.notified_version = data["notified_version"]
     if isinstance(data.get("shortcut_conflict_resolved"), bool):
         st.shortcut_conflict_resolved = data["shortcut_conflict_resolved"]
     return st

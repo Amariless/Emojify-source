@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
+import threading
 import time
 from dataclasses import asdict
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QProcess, QTimer, Slot
-from PySide6.QtDBus import QDBusConnection
+from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import APP_ID, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__, config, emojidata, i18n, kde, paths, state
-from .__main__ import UP_TO_DATE
-from .debug import log
+from . import APP_ID, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__, config, emojidata, i18n, paths, state
+from .__main__ import UP_TO_DATE, UPDATED_NO_NEW, update_data
+from .debug import install_error_log, log
+from .desktop import WINDOWS, backend as desk
 from .i18n import _
-from .insert import Inserter
-from .keygrab import KeyGrab
 from .search import SearchIndex
 from .ui import fontcheck
 from .ui.effects import kwindoweffects
@@ -27,6 +27,11 @@ UPDATE_INTERVAL_DAYS = 1  # check the Emojibase/CLDR versions once a day
 
 
 def exec_path() -> str:
+    if getattr(sys, "frozen", False):  # Windows build (PyInstaller)
+        return f'"{sys.executable}"'
+    if WINDOWS:
+        pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        return f'"{pythonw if os.path.exists(pythonw) else sys.executable}" -m emojify'
     return shutil.which("emojify") or f"{sys.executable} -m emojify"
 
 
@@ -84,6 +89,9 @@ class Bus(QObject):
 
 
 class EmojifyApp(QObject):
+    _update_done = Signal(int, str, object)  # exit code, message, callback (from the update thread)
+    _app_update_done = Signal(str, bool, object)  # latest version ("" if unknown), notify, callback
+
     def __init__(self, qapp: QApplication) -> None:
         super().__init__()
         self.qapp = qapp
@@ -98,16 +106,40 @@ class EmojifyApp(QObject):
         self.icon = app_icon()
         self._applied = asdict(self.cfg)
         self._settings = None
-        self._update_proc: QProcess | None = None
+        self._updating = False
+        self._update_done.connect(self._update_finished)
+        self._app_update_done.connect(self._app_update_finished)
+        self.latest_version = ""  # newest Emojify release seen online
 
         kwindoweffects.blur_available()  # binds the Wayland blur manager early
         self.picker_focused = False  # as reported by KWin (Qt learns about focus changes later)
-        self.inserter = Inserter(self.cfg, picker_active=lambda: self.picker_focused)
+        if WINDOWS:
+            from .winhook import WinCapture, WinInserter
+
+            self.dc = None
+            self.inserter = WinInserter(self.cfg)
+        else:
+            from .insert import Inserter
+            from .wlclip import DataControl
+
+            self.dc = DataControl()  # clipboard without the focus
+            self.inserter = Inserter(self.cfg, picker_active=lambda: self.picker_focused, clip=self.dc)
         self.inserter.finished.connect(self._insert_finished)
         self.inserter.batch_done.connect(self._batch_done)
         self.inserter.need_target_focus.connect(lambda: self.picker.focus_target())
         self.picker = self._make_picker()
-        self.keygrab = KeyGrab(lambda: self.picker.search)
+        if WINDOWS:
+            self.capture = WinCapture(lambda: self.picker.search)
+            self.capture.hotkey.connect(self._hotkey)
+        else:
+            from .keygrab import KeyCapture
+
+            self.capture = KeyCapture(lambda: self.picker.search)
+        self.capture.set_shortcut(self.cfg.general.shortcut)
+        self.capture.shortcut.connect(lambda: self.picker.dismiss())
+        self.capture.system_key.connect(lambda: self.picker.dismiss())
+        self.capture.outside_click.connect(self._outside_click)
+        self.capture.grabbed_changed.connect(lambda grabbed: self.picker.search.set_captured(grabbed))
 
         self.tray: QSystemTrayIcon | None = None
         self._sync_tray()
@@ -132,7 +164,10 @@ class EmojifyApp(QObject):
         picker = Picker(self.cfg, self.st, self.db, self.index, self.supported, self.family)
         picker.setWindowIcon(self.icon)
         picker.insert.connect(self._insert)
-        picker.shown.connect(self.inserter.snapshot)
+        picker.shown.connect(lambda: None if picker.capture_mode else self.inserter.snapshot())
+        picker.hidden.connect(self._picker_hidden)
+        picker.want_keyboard.connect(self.refocus_picker)
+        picker.moved.connect(self.on_moved)
         picker.open_settings.connect(self.show_settings)
         picker.config_changed.connect(self.save_config)
         picker.state_changed.connect(lambda: state.save(self.st))
@@ -143,25 +178,55 @@ class EmojifyApp(QObject):
     def setup_desktop(self) -> None:
         """Idempotent: KWin helper, shortcut, position mode, ydotoold."""
         first_run = not self.st.shortcut_conflict_resolved
+        if WINDOWS:
+            if first_run:
+                self.st.shortcut_conflict_resolved = True
+                state.save(self.st)
+                desk.set_autostart(self.cfg.system.autostart, exec_path())
+            if not self.capture.available:
+                desk.notify(_("Emojify: no se pudo instalar el atajo de teclado"), "")
+            return
         if first_run:
-            changes = kde.free_shortcut(self.cfg.general.shortcut)
+            changes = desk.free_shortcut(self.cfg.general.shortcut)
             self.st.shortcut_conflict_resolved = True
             state.save(self.st)
             if changes:
-                kde.notify(_("Emojify usa ahora {key}").format(key=self.cfg.general.shortcut), "\n".join(changes))
-        running = kde.install_kwin_script()
-        if first_run or kde.get_shortcut() == []:
-            kde.set_shortcut(self.cfg.general.shortcut)
+                desk.notify(_("Emojify usa ahora {key}").format(key=self.cfg.general.shortcut), "\n".join(changes))
+        running = desk.install_kwin_script()
+        if first_run or desk.get_shortcut() == []:
+            desk.set_shortcut(self.cfg.general.shortcut)
         if not running:
-            kde.notify(_("Emojify: no se pudo cargar el script de KWin"),
+            desk.notify(_("Emojify: no se pudo cargar el script de KWin"),
                        _("El atajo global no funcionará. Revisa Ajustes del sistema → Scripts de KWin."))
         if self.cfg.insertion.method == "paste" and not self.inserter.ydotool.available():
-            kde.start_ydotool_service()
+            desk.start_ydotool_service()
             QTimer.singleShot(1500, self._check_ydotool)
+
+    def diagnostics(self) -> list[tuple[str, bool, str]]:
+        """(what, works, how to fix it) for the settings window."""
+        if WINDOWS:
+            return [(_("Atajo y captura del teclado"), self.capture.available,
+                     _("Reinicia Emojify; si sigue fallando, otro programa bloquea los hooks de teclado."))]
+        from . import kde
+        from .keygrab import evdev
+
+        if evdev is None:
+            capture_fix = _("Instala python-evdev.")
+        else:
+            capture_fix = _("Añade tu usuario al grupo input y vuelve a iniciar sesión:") + " sudo usermod -aG input $USER"
+        return [
+            (_("Pegado (ydotoold)"), self.inserter.ydotool.available(),
+             _("Ejecuta:") + " systemctl --user enable --now ydotool"),
+            (_("Captura del teclado"), self.capture.available, capture_fix),
+            (_("Portapapeles sin foco (data-control)"), bool(self.dc and self.dc.available),
+             _("Necesita Plasma 6 en Wayland.")),
+            (_("Script de KWin (atajo y posición)"), kde.kwin_script_loaded(),
+             _("Ejecuta:") + " emojify --setup"),
+        ]
 
     def _check_ydotool(self) -> None:
         if not self.inserter.ydotool.available():
-            kde.notify(_("Emojify: ydotoold no está corriendo"),
+            desk.notify(_("Emojify: ydotoold no está corriendo"),
                        _("Los emojis se copiarán al portapapeles. Ejecuta:") + " systemctl --user enable --now ydotool")
 
     # -- picker flow ------------------------------------------------------------
@@ -172,13 +237,53 @@ class EmojifyApp(QObject):
         else:
             self.show_picker(window_class)
 
+    @property
+    def capture_mode(self) -> bool:
+        """The picker never takes the focus: Emojify reads the keyboard and the chat keeps it."""
+        if WINDOWS:
+            return True  # the only mode there
+        return self.cfg.insertion.capture_keyboard and self.capture.available and self.dc.available
+
+    def _hotkey(self) -> None:
+        """Windows: the shortcut while the keyboard is not captured."""
+        if self.picker.isVisible():
+            self.refocus_picker()
+        else:
+            self.show_picker("")
+
     def show_picker(self, window_class: str) -> None:
         self.target_class = window_class
+        capture = self.capture_mode
+        self.picker.capture_mode = capture
+        if capture:
+            self.inserter.snapshot()  # no focus needed, so before anything else
         self.picker.present()
+        if capture:
+            self.capture.start()
+            self.capture.watch_pointer(True)
+
+    def _picker_hidden(self) -> None:
+        self.capture.stop()
+        self.capture.watch_pointer(False)
+
+    def _outside_click(self) -> None:
+        """Click on another window while the picker is open (capture mode)."""
+        if not self.picker.isVisible():
+            return
+        if self.picker.sticky:
+            self.capture.stop()  # the user wants to type in the chat; clicks on emojis still insert
+            self.picker.set_passive(True)
+        else:
+            self.picker.dismiss()
 
     def _insert(self, text: str, close: bool) -> None:
         self.st.record(text, self.cfg.general.recents_max)
         QTimer.singleShot(0, lambda: state.save(self.st))
+        if self.picker.capture_mode:
+            self.inserter.insert(text, self.target_class, focused=True)  # the chat never lost the focus
+            if close:
+                self.picker.hide()
+            return
         if close:
             self.inserter.insert(text, self.target_class)  # sets the clipboard while we still have the focus
             self.picker.hide()
@@ -188,31 +293,35 @@ class EmojifyApp(QObject):
         elif self.inserter.busy:
             self.inserter.insert(text, self.target_class)  # queued behind the paste in progress
         else:
-            # The chat gets the keyboard for a moment: hold the physical keyboard meanwhile so a fast
-            # second Enter can't reach it (and send the message); those keys are replayed afterwards.
-            self.keygrab.acquire(lambda: self._paste_and_return(text))
+            self._paste_and_return(text)
 
     def _paste_and_return(self, text: str) -> None:
         self.inserter.insert(text, self.target_class)
         self.picker.focus_target()  # KWin hands the focus to the chat; we stay on top
 
     def refocus_picker(self) -> None:
-        """Meta+. while the picker is open but the chat has the keyboard."""
-        if self.picker.isVisible():
+        """Meta+. (or a click on the search box) while the picker is open but the chat has the keyboard."""
+        if not self.picker.isVisible():
+            return
+        if self.picker.capture_mode:
+            self.picker.set_passive(False)
+            self.capture.start()
+        else:
             self.picker.focus_self()
 
     def on_picker_focused(self) -> None:
         self.picker_focused = True
-        self.keygrab.release()  # keys typed meanwhile go to the search field
 
     def on_activated(self, window_class: str) -> None:
         """KWin: a window other than the picker got the focus."""
         self.picker_focused = False
         if window_class:
             self.target_class = window_class
-        if self.inserter.busy:
+        if self.inserter.busy and not self.picker.capture_mode:
             self.inserter.target_activated(window_class)
-        elif self.picker.isVisible() and self.picker.sticky and not self.keygrab.grabbed:
+        elif self.picker.isVisible() and self.picker.capture_mode:
+            self._outside_click()  # another window took the focus
+        elif self.picker.isVisible() and self.picker.sticky:
             # The user clicked into the chat (or another window): stay out of its way.
             self.picker.set_passive(True)
 
@@ -229,15 +338,13 @@ class EmojifyApp(QObject):
     def _batch_done(self) -> None:
         """Pasted: in "stay open" mode the keyboard goes back to the search field, unless the
         picker is passive (the user is writing in the chat)."""
-        if self.picker.isVisible() and not self.picker.passive:
+        if self.picker.isVisible() and not self.picker.passive and not self.picker.capture_mode:
             self.picker.focus_self()
-        elif self.keygrab.grabbed:
-            self.keygrab.release()
 
     def _insert_finished(self, ok: bool, message: str) -> None:
         self.picker.committed()
         if not ok and message:
-            kde.notify("Emojify", message)
+            desk.notify("Emojify", message)
 
     # -- settings / config --------------------------------------------------------
 
@@ -290,74 +397,110 @@ class EmojifyApp(QObject):
             i18n.set_language(self.cfg.general.ui_language)
             QTimer.singleShot(0, self._rebuild_ui)
         if g_old["shortcut"] != g_new["shortcut"]:
-            changes = kde.set_shortcut(self.cfg.general.shortcut)
+            self.capture.set_shortcut(self.cfg.general.shortcut)
+            changes = desk.set_shortcut(self.cfg.general.shortcut)
             if changes:
-                kde.notify(_("Atajo de Emojify: {key}").format(key=self.cfg.general.shortcut), "\n".join(changes))
+                desk.notify(_("Atajo de Emojify: {key}").format(key=self.cfg.general.shortcut), "\n".join(changes))
         if old["system"]["autostart"] != now["system"]["autostart"]:
-            kde.set_autostart(self.cfg.system.autostart, exec_path())
+            desk.set_autostart(self.cfg.system.autostart, exec_path())
         self._sync_tray()
         self.picker.apply_config()
         if not self.picker.isVisible():
             self.picker.refresh()
 
     def _sync_tray(self) -> None:
-        if self.cfg.system.tray_icon and QSystemTrayIcon.isSystemTrayAvailable():
-            if self.tray is None:
-                self.tray = QSystemTrayIcon(app_icon(), self)
-                self.tray.setToolTip(f"Emojify — {self.cfg.general.shortcut}")
-                menu = QMenu()
-                menu.addAction(QAction(_("Abrir selector"), menu, triggered=lambda: self.show_picker("")))
-                menu.addAction(QAction(_("Ajustes…"), menu, triggered=self.show_settings))
-                menu.addAction(QAction(_("Actualizar datos de emojis"), menu,
-                                       triggered=lambda: self.run_update(force=False, quiet=False)))
-                menu.addSeparator()
-                menu.addAction(QAction(_("Salir"), menu, triggered=QApplication.quit))
-                self.tray.setContextMenu(menu)
-                self._tray_menu = menu
-                self.tray.activated.connect(
-                    lambda reason: self.show_picker("") if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+        wanted = self.cfg.system.tray_icon and QSystemTrayIcon.isSystemTrayAvailable()
+        if self.tray is None and (wanted or WINDOWS):  # on Windows notifications need the tray object
+            self.tray = QSystemTrayIcon(app_icon(), self)
+            menu = QMenu()
+            menu.addAction(QAction(_("Abrir selector"), menu, triggered=lambda: self.show_picker("")))
+            menu.addAction(QAction(_("Ajustes…"), menu, triggered=self.show_settings))
+            menu.addAction(QAction(_("Actualizar datos de emojis"), menu,
+                                   triggered=lambda: self.run_update(force=False, quiet=False)))
+            menu.addSeparator()
+            menu.addAction(QAction(_("Salir"), menu, triggered=QApplication.quit))
+            self.tray.setContextMenu(menu)
+            self._tray_menu = menu
+            self.tray.activated.connect(
+                lambda reason: self.show_picker("") if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+            if WINDOWS:
+                desk.set_tray(self.tray)
+        if self.tray is not None:
             self.tray.setToolTip(f"Emojify — {self.cfg.general.shortcut}")
-            self.tray.show()
-        elif self.tray is not None:
-            self.tray.hide()
+            self.tray.setProperty("wanted", wanted)
+            self.tray.setVisible(wanted)
 
     # -- data updates -------------------------------------------------------------
 
     def _maybe_check_updates(self) -> None:
-        if self.cfg.system.check_updates and self.st.update_check_due(UPDATE_INTERVAL_DAYS):
+        if not self.st.update_check_due(UPDATE_INTERVAL_DAYS):
+            return
+        if self.cfg.system.check_updates:
             self.run_update(force=False, quiet=True)
+        if self.cfg.system.check_app_updates:
+            self.check_app_update(notify=True)
+        if not self.cfg.system.check_updates:
+            self.st.last_update_check = time.time()
+            state.save(self.st)
+
+    def check_app_update(self, notify: bool, done=None) -> None:
+        """Looks for a newer Emojify release (in a thread); tells the user once per version."""
+        from . import appupdate
+
+        def work() -> None:
+            try:
+                latest = appupdate.latest_version()
+            except Exception as exc:
+                log("app update check failed:", exc)
+                latest = ""
+            self._app_update_done.emit(latest, notify, done)
+
+        threading.Thread(target=work, name="emojify-app-update", daemon=True).start()
+
+    @Slot(str, bool, object)
+    def _app_update_finished(self, latest: str, notify: bool, done) -> None:
+        from . import appupdate
+
+        if latest:
+            self.latest_version = latest
+        newer = bool(latest) and appupdate.is_newer(latest)
+        if newer and notify and self.st.notified_version != latest:
+            self.st.notified_version = latest
+            state.save(self.st)
+            desk.notify(_("Emojify {version} disponible").format(version=latest),
+                        _("Descárgala en {url}").format(url=appupdate.RELEASES_PAGE))
+        if done:
+            done(latest, newer)
 
     def run_update(self, force: bool, quiet: bool, done=None) -> None:
-        """Runs `emojify --update` in a separate process so the UI never blocks."""
-        if self._update_proc is not None:
+        """Downloads the emoji data in a thread so the UI never blocks."""
+        if self._updating:
             if done:
                 done(False, _("Ya hay una actualización en curso."))
             return
-        proc = QProcess(self)
-        args = ["-m", "emojify", "--update"] + (["--force"] if force else [])
-        proc.setProgram(sys.executable)
-        proc.setArguments(args)
+        self._updating = True
 
-        def finished(code: int, _status) -> None:
-            out = bytes(proc.readAllStandardOutput()).decode(errors="replace").strip()
-            err = bytes(proc.readAllStandardError()).decode(errors="replace").strip()
-            self._update_proc = None
-            self.st.last_update_check = time.time()
-            state.save(self.st)
-            ok = code in (0, UP_TO_DATE)
-            if code == 0:  # new data was installed: always tell the user
-                self.reload_data()
-                kde.notify("Emojify", out or _("Datos actualizados."))
-            elif ok and not quiet:
-                kde.notify("Emojify", out)
-            elif not ok and not quiet:
-                kde.notify(_("Emojify: no se pudo actualizar"), (err or out).splitlines()[-1] if (err or out) else "")
-            if done:
-                done(ok, out if ok else (err or out))
+        def work() -> None:
+            code, message = update_data(force)
+            self._update_done.emit(code, message, (quiet, done))
 
-        proc.finished.connect(finished)
-        self._update_proc = proc
-        proc.start()
+        threading.Thread(target=work, name="emojify-update", daemon=True).start()
+
+    @Slot(int, str, object)
+    def _update_finished(self, code: int, message: str, extra) -> None:
+        quiet, done = extra
+        self._updating = False
+        self.st.last_update_check = time.time()
+        state.save(self.st)
+        ok = code in (0, UP_TO_DATE, UPDATED_NO_NEW)
+        if code in (0, UPDATED_NO_NEW):
+            self.reload_data()
+        if code == 0 or (ok and not quiet):  # new emojis: always tell the user; otherwise only if asked
+            desk.notify("Emojify", message or _("Datos actualizados."))
+        elif not ok and not quiet:
+            desk.notify(_("Emojify: no se pudo actualizar"), message)
+        if done:
+            done(ok, message)
 
     def _rebuild_ui(self) -> None:
         """Interface language changed: recreate the windows and the tray menu."""
@@ -368,6 +511,8 @@ class EmojifyApp(QObject):
             self.tray.hide()
             self.tray.deleteLater()
             self.tray = None
+            if WINDOWS:
+                desk.set_tray(None)
             self._sync_tray()
         if self._settings is not None:
             visible = self._settings.isVisible()
@@ -383,7 +528,7 @@ class EmojifyApp(QObject):
         try:
             db = emojidata.load()
         except Exception as exc:
-            kde.notify(_("Emojify: datos inválidos"), str(exc))
+            desk.notify(_("Emojify: datos inválidos"), str(exc))
             return
         self.db = db
         self.index = SearchIndex(db.emojis, self.cfg.general.languages)
@@ -397,7 +542,12 @@ class EmojifyApp(QObject):
 
 
 def run_daemon(show: str = "") -> int:
-    """`show` is "", "picker" or "settings"."""
+    """`show` is "", "picker", "settings" or "welcome"."""
+    install_error_log()
+    if WINDOWS:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Emojify")  # own taskbar icon
     qapp = QApplication(sys.argv[:1])
     qapp.setApplicationName(APP_ID)  # no display name: Qt would append it to the picker's title
     qapp.setApplicationVersion(__version__)
@@ -405,18 +555,37 @@ def run_daemon(show: str = "") -> int:
     qapp.setQuitOnLastWindowClosed(False)
     qapp.setWindowIcon(app_icon())
 
-    bus = QDBusConnection.sessionBus()
-    if not bus.isConnected():
-        print("emojify: no hay conexión con D-Bus de sesión", file=sys.stderr)
-        return 1
-    if not bus.registerService(DBUS_SERVICE):
-        print("emojify: ya hay una instancia en ejecución", file=sys.stderr)
-        return 0
+    if WINDOWS:
+        from . import ipc
 
-    app = EmojifyApp(qapp)
-    dbus_obj = Bus(app)
-    bus.registerObject(DBUS_PATH, DBUS_INTERFACE, dbus_obj, QDBusConnection.RegisterOption.ExportAllSlots)
-    if show == "picker":
+        app: EmojifyApp | None = None
+        actions = {
+            "Toggle": lambda: app.toggle(""), "Show": lambda: app.show_picker(""), "Hide": lambda: app.picker.dismiss(),
+            "Settings": lambda: app.show_settings(), "Reload": lambda: app.reload_data(), "Quit": QApplication.quit,
+        }
+        server = ipc.serve(lambda method: QTimer.singleShot(0, actions[method]) if method in actions else None)
+        if server is None:
+            print("emojify: ya hay una instancia en ejecución", file=sys.stderr)
+            return 0
+        app = EmojifyApp(qapp)
+        qapp.aboutToQuit.connect(app.capture.close)
+    else:
+        from PySide6.QtDBus import QDBusConnection
+
+        bus = QDBusConnection.sessionBus()
+        if not bus.isConnected():
+            print("emojify: no hay conexión con D-Bus de sesión", file=sys.stderr)
+            return 1
+        if not bus.registerService(DBUS_SERVICE):
+            print("emojify: ya hay una instancia en ejecución", file=sys.stderr)
+            return 0
+        app = EmojifyApp(qapp)
+        dbus_obj = Bus(app)
+        bus.registerObject(DBUS_PATH, DBUS_INTERFACE, dbus_obj, QDBusConnection.RegisterOption.ExportAllSlots)
+    if show == "welcome":
+        QTimer.singleShot(500, lambda: desk.notify(_("Emojify está activo"), _("Pulsa {key} en cualquier app para elegir un emoji.")
+                                                    .format(key=app.cfg.general.shortcut.replace("Meta", "Win"))))
+    elif show == "picker":
         QTimer.singleShot(0, lambda: app.show_picker(""))
     elif show == "settings":
         QTimer.singleShot(0, app.show_settings)

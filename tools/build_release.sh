@@ -36,7 +36,7 @@ EOF
 done
 
 install -m755 "$ROOT/install.sh" "$ROOT/uninstall.sh" "$OUT/"
-install -m644 "$ROOT/LICENSE" "$OUT/"
+install -m644 "$ROOT/LICENSE" "$ROOT/CHANGELOG.md" "$OUT/"
 for f in emojify.service org.emojify.Emojify.service emojify.desktop emojify-ydotoold.service 60-emojify-uinput.rules make_icons.py; do
     install -m644 "$ROOT/packaging/$f" "$OUT/packaging/"
 done
@@ -45,8 +45,8 @@ python3 - "$ROOT/README.md" "$OUT/README.md" <<'EOF'
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 text = re.sub(r"\n## Desarrollo\n.*?(?=\n## )", "\n", text, flags=re.S)
-text = re.sub(r"\n### Opción B: paquete \(PKGBUILD\)\n.*?(?=\n## )", "\n", text, flags=re.S)
-text = text.replace("### Opción A: script de usuario (recomendado para probar)\n", "")
+text = re.sub(r"\n#### Opción B: paquete \(PKGBUILD\)\n.*?(?=\n## )", "\n", text, flags=re.S)
+text = text.replace("#### Opción A: script de usuario (recomendado para probar)\n", "")
 open(sys.argv[2], "w", encoding="utf-8").write(text)
 EOF
 

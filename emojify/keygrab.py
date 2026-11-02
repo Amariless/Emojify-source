@@ -1,26 +1,31 @@
-"""Short exclusive keyboard grab used while the chat window holds the focus to paste.
+"""Keyboard capture while the picker is open (Linux, evdev).
 
-In "stay open" mode the target window has the keyboard focus for a few tens of
-milliseconds per emoji. Keys pressed in that instant (another Enter, an arrow) would
-reach the chat and could send the message. While the grab is active the physical
-keyboards are read directly (evdev EVIOCGRAB); afterwards the captured keys are
-translated with the user's layout (xkbcommon) and replayed into the picker as Qt events.
+The picker works like an on-screen keyboard: it never takes the focus from the chat. While
+it is open the physical keyboards are grabbed (EVIOCGRAB), so no key can reach the chat (a
+fast second Enter can't send the message); the keys are translated with the user's layout
+(xkbcommon, including dead keys) and posted to the search field as Qt events. The emoji
+is pasted with ydotool's virtual keyboard, which is never grabbed.
 
-Optional: without python-evdev or without read access to /dev/input (group `input`),
-`available` is False and insertion works as before.
+Pointer devices are only read (not grabbed) to notice a click outside our windows: that
+means the user wants to type in the chat, so the keyboard is handed back.
+
+Optional: needs python-evdev and read access to /dev/input (group `input`).
 """
 
 from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import os
 import subprocess
+import threading
 import time
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QObject, QSocketNotifier, Qt, QTimer
-from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QCoreApplication, QObject, QSocketNotifier, Qt, QTimer, Signal
+from PySide6.QtDBus import QDBusConnection, QDBusMessage
+from PySide6.QtGui import QKeyEvent, QKeySequence
+from PySide6.QtWidgets import QApplication, QWidget
 
 from .debug import log
 
@@ -31,16 +36,34 @@ except ImportError:  # pragma: no cover - optional dependency
     evdev = None
     ecodes = None
 
-MAX_GRAB_MS = 800  # never hold the keyboard longer than this
-WAIT_KEYS_UP_MS = 400  # keys held when the grab is requested: wait this long for them to be released
+WATCHDOG_S = 3.0  # the event loop froze this long while grabbed: give the keyboard back
+TAP_MAX_S = 0.3  # touchpad touch shorter than this, without moving, is a tap (click)
+MOD_KEYS = {29, 97, 42, 54, 56, 100, 125, 126, 58, 69}  # ctrl, shift, alt, meta, caps, num lock
 
 
 class _RuleNames(ctypes.Structure):
     _fields_ = [(n, ctypes.c_char_p) for n in ("rules", "model", "layout", "variant", "options")]
 
 
+def _kconfig(file: str, group: str, key: str) -> str:
+    try:
+        out = subprocess.run(["kreadconfig6", "--file", file, "--group", group, "--key", key],
+                             capture_output=True, text=True, timeout=2)
+        return out.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def current_layout() -> int:
+    """Index of the active keyboard layout (Plasma's layout switcher)."""
+    msg = QDBusMessage.createMethodCall("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", "getLayout")
+    reply = QDBusConnection.sessionBus().call(msg, timeout=200)
+    args = reply.arguments()
+    return int(args[0]) if args else 0
+
+
 class Xkb:
-    """Translates evdev keycodes with the configured layout (kxkbrc)."""
+    """Translates evdev keycodes with the configured layouts (kxkbrc), dead keys included."""
 
     MODS = (("Shift", Qt.KeyboardModifier.ShiftModifier), ("Control", Qt.KeyboardModifier.ControlModifier),
             ("Mod1", Qt.KeyboardModifier.AltModifier), ("Mod4", Qt.KeyboardModifier.MetaModifier))
@@ -51,212 +74,422 @@ class Xkb:
         0xff50: Qt.Key.Key_Home, 0xff57: Qt.Key.Key_End, 0xffff: Qt.Key.Key_Delete, 0x20: Qt.Key.Key_Space,
         0xffe1: Qt.Key.Key_Shift, 0xffe2: Qt.Key.Key_Shift, 0xffe3: Qt.Key.Key_Control, 0xffe4: Qt.Key.Key_Control,
         0xffe9: Qt.Key.Key_Alt, 0xffea: Qt.Key.Key_Alt, 0xffeb: Qt.Key.Key_Meta, 0xffec: Qt.Key.Key_Meta,
-        0xfe03: Qt.Key.Key_AltGr,
+        0xfe03: Qt.Key.Key_AltGr, 0xffe7: Qt.Key.Key_Meta, 0xffe8: Qt.Key.Key_Meta,
+        0xff95: Qt.Key.Key_Home, 0xff96: Qt.Key.Key_Left, 0xff97: Qt.Key.Key_Up, 0xff98: Qt.Key.Key_Right,
+        0xff99: Qt.Key.Key_Down, 0xff9a: Qt.Key.Key_PageUp, 0xff9b: Qt.Key.Key_PageDown, 0xff9c: Qt.Key.Key_End,
+        0xff9f: Qt.Key.Key_Delete,
     }
+    COMPOSING, COMPOSED, CANCELLED = 1, 2, 3
 
     def __init__(self) -> None:
-        name = ctypes.util.find_library("xkbcommon") or "libxkbcommon.so.0"
-        lib = ctypes.CDLL(name)
-        lib.xkb_context_new.restype = ctypes.c_void_p
-        lib.xkb_keymap_new_from_names.restype = ctypes.c_void_p
-        lib.xkb_keymap_new_from_names.argtypes = [ctypes.c_void_p, ctypes.POINTER(_RuleNames), ctypes.c_int]
-        lib.xkb_state_new.restype = ctypes.c_void_p
-        lib.xkb_state_new.argtypes = [ctypes.c_void_p]
-        lib.xkb_state_unref.argtypes = [ctypes.c_void_p]
-        lib.xkb_state_update_key.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
-        lib.xkb_state_key_get_one_sym.restype = ctypes.c_uint32
-        lib.xkb_state_key_get_one_sym.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        lib.xkb_state_key_get_utf8.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t]
-        lib.xkb_state_mod_name_is_active.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        lib = ctypes.CDLL(ctypes.util.find_library("xkbcommon") or "libxkbcommon.so.0")
+        vp, u32 = ctypes.c_void_p, ctypes.c_uint32
+        for fn, res, args in (
+            ("xkb_context_new", vp, [ctypes.c_int]),
+            ("xkb_keymap_new_from_names", vp, [vp, ctypes.POINTER(_RuleNames), ctypes.c_int]),
+            ("xkb_keymap_mod_get_index", u32, [vp, ctypes.c_char_p]),
+            ("xkb_state_new", vp, [vp]),
+            ("xkb_state_unref", None, [vp]),
+            ("xkb_state_update_key", ctypes.c_int, [vp, u32, ctypes.c_int]),
+            ("xkb_state_update_mask", ctypes.c_int, [vp, u32, u32, u32, u32, u32, u32]),
+            ("xkb_state_key_get_one_sym", u32, [vp, u32]),
+            ("xkb_state_key_get_utf8", ctypes.c_int, [vp, u32, ctypes.c_char_p, ctypes.c_size_t]),
+            ("xkb_state_mod_name_is_active", ctypes.c_int, [vp, ctypes.c_char_p, ctypes.c_int]),
+            ("xkb_keymap_key_repeats", ctypes.c_int, [vp, u32]),
+            ("xkb_compose_table_new_from_locale", vp, [vp, ctypes.c_char_p, ctypes.c_int]),
+            ("xkb_compose_state_new", vp, [vp, ctypes.c_int]),
+            ("xkb_compose_state_feed", ctypes.c_int, [vp, u32]),
+            ("xkb_compose_state_get_status", ctypes.c_int, [vp]),
+            ("xkb_compose_state_get_utf8", ctypes.c_int, [vp, ctypes.c_char_p, ctypes.c_size_t]),
+            ("xkb_compose_state_get_one_sym", u32, [vp]),
+            ("xkb_compose_state_reset", None, [vp]),
+        ):
+            f = getattr(lib, fn)
+            f.restype, f.argtypes = res, args
         self.lib = lib
         self.ctx = lib.xkb_context_new(0)
         self.keymap = None
         self.state = None
+        locale = (os.environ.get("LC_ALL") or os.environ.get("LC_CTYPE") or os.environ.get("LANG") or "C").encode()
+        table = lib.xkb_compose_table_new_from_locale(self.ctx, locale, 0)
+        self.compose = lib.xkb_compose_state_new(table, 0) if table else None
 
-    @staticmethod
-    def _kxkb(key: str) -> str:
-        try:
-            out = subprocess.run(["kreadconfig6", "--file", "kxkbrc", "--group", "Layout", "--key", key],
-                                 capture_output=True, text=True, timeout=2)
-            return out.stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
-            return ""
-
-    def reset(self) -> None:
-        """Fresh state with no keys down, using the first configured layout."""
+    def reset(self, group: int = 0, caps: bool = False, num: bool = False) -> None:
+        """Fresh state with no keys down, on layout `group`, with the lock keys as the LEDs show."""
         if self.keymap is None:
-            layout = (self._kxkb("LayoutList").split(",") or [""])[0]
-            variant = (self._kxkb("VariantList").split(",") or [""])[0]
-            names = _RuleNames(b"evdev", (self._kxkb("Model") or "pc105").encode(), layout.encode() or None,
-                               variant.encode() or None, self._kxkb("Options").encode() or None)
+            names = _RuleNames(b"evdev", (_kconfig("kxkbrc", "Layout", "Model") or "pc105").encode(),
+                               _kconfig("kxkbrc", "Layout", "LayoutList").encode() or None,
+                               _kconfig("kxkbrc", "Layout", "VariantList").encode() or None,
+                               _kconfig("kxkbrc", "Layout", "Options").encode() or None)
             self.keymap = self.lib.xkb_keymap_new_from_names(self.ctx, ctypes.byref(names), 0)
+            if not self.keymap:
+                raise OSError("xkb keymap")
         if self.state:
             self.lib.xkb_state_unref(self.state)
         self.state = self.lib.xkb_state_new(self.keymap)
+        locked = 0
+        for on, name in ((caps, b"Lock"), (num, b"Mod2")):
+            idx = self.lib.xkb_keymap_mod_get_index(self.keymap, name)
+            if on and idx < 32:
+                locked |= 1 << idx
+        self.lib.xkb_state_update_mask(self.state, 0, 0, locked, 0, 0, group)
+        if self.compose:
+            self.lib.xkb_compose_state_reset(self.compose)
 
-    def event(self, code: int, down: bool) -> QKeyEvent:
+    def repeats(self, code: int) -> bool:
+        return bool(self.lib.xkb_keymap_key_repeats(self.keymap, code + 8))
+
+    def event(self, code: int, down: bool, autorepeat: bool = False) -> QKeyEvent | None:
+        """Qt event for an evdev key; None while a dead key sequence is being composed."""
         kc = code + 8  # evdev -> xkb keycode
         sym = self.lib.xkb_state_key_get_one_sym(self.state, kc)
-        buf = ctypes.create_string_buffer(16)
-        self.lib.xkb_state_key_get_utf8(self.state, kc, buf, 16)
+        buf = ctypes.create_string_buffer(64)
+        self.lib.xkb_state_key_get_utf8(self.state, kc, buf, 64)
         text = buf.value.decode(errors="ignore")
         mods = Qt.KeyboardModifier.NoModifier
         for name, flag in self.MODS:
             if self.lib.xkb_state_mod_name_is_active(self.state, name.encode(), 8) > 0:  # XKB_STATE_MODS_EFFECTIVE
                 mods |= flag
-        self.lib.xkb_state_update_key(self.state, kc, 1 if down else 0)
+        if not autorepeat:
+            self.lib.xkb_state_update_key(self.state, kc, 1 if down else 0)
+        if down and self.compose and sym and not (mods & Qt.KeyboardModifier.ControlModifier):
+            self.lib.xkb_compose_state_feed(self.compose, sym)
+            status = self.lib.xkb_compose_state_get_status(self.compose)
+            if status == self.COMPOSING:
+                return None
+            if status == self.CANCELLED:
+                self.lib.xkb_compose_state_reset(self.compose)
+                return None
+            if status == self.COMPOSED:
+                self.lib.xkb_compose_state_get_utf8(self.compose, buf, 64)
+                text = buf.value.decode(errors="ignore")
+                sym = self.lib.xkb_compose_state_get_one_sym(self.compose)
+                self.lib.xkb_compose_state_reset(self.compose)
         key = self.KEYS.get(sym)
         if key is None:
-            key = Qt.Key(ord(text.upper())) if len(text) == 1 and text.isascii() and text.isalnum() else Qt.Key.Key_unknown
+            if len(text) == 1 and 0x20 < ord(text) < 0x7f:
+                key = Qt.Key(ord(text.upper()))
+            elif len(text) == 1 and text.isalpha():
+                key = Qt.Key(ord(text.upper())) if ord(text.upper()) < 0x10000 else Qt.Key.Key_unknown
+            else:
+                key = Qt.Key.Key_unknown
         if not text.isprintable():
             text = ""
         etype = QKeyEvent.Type.KeyPress if down else QKeyEvent.Type.KeyRelease
-        return QKeyEvent(etype, key, mods, text)
+        return QKeyEvent(etype, key, mods, text, autorepeat)
 
 
-class KeyGrab(QObject):
+class _Touch:
+    """Tap detection on one touchpad (libinput turns taps into clicks, the kernel doesn't)."""
+
+    def __init__(self, dev) -> None:
+        caps = dict(dev.capabilities(absinfo=True)).get(ecodes.EV_ABS, [])
+        ranges = {code: info.max - info.min for code, info in caps}
+        self.span = max(1, ranges.get(ecodes.ABS_X, 1000), ranges.get(ecodes.ABS_Y, 1000))
+        self.start = 0.0
+        self.origin: list[int | None] = [None, None]
+        self.pos: list[int | None] = [None, None]
+        self.moved = 0
+
+    def event(self, ev) -> bool:
+        """True when a tap just ended."""
+        if ev.type == ecodes.EV_ABS and ev.code in (ecodes.ABS_X, ecodes.ABS_Y):
+            i = 0 if ev.code == ecodes.ABS_X else 1
+            if self.origin[i] is None:
+                self.origin[i] = ev.value
+            self.moved = max(self.moved, abs(ev.value - self.origin[i]))
+        elif ev.type == ecodes.EV_KEY and ev.code == ecodes.BTN_TOUCH:
+            if ev.value == 1:
+                self.start, self.origin, self.moved = time.monotonic(), [None, None], 0
+            elif ev.value == 0:
+                return time.monotonic() - self.start < TAP_MAX_S and self.moved < self.span * 0.03
+        return False
+
+
+class KeyCapture(QObject):
+    shortcut = Signal()  # the configured shortcut (e.g. Meta+.) was pressed while captured
+    system_key = Signal()  # Meta+other key, Meta alone, Alt+Tab: the user is leaving the picker
+    outside_click = Signal()  # a click that did not land on one of our windows
+    grabbed_changed = Signal(bool)
+
     def __init__(self, target: Callable[[], QWidget]) -> None:
         super().__init__()
         self.target = target
-        self._devices: list = []
-        self._notifiers: list[QSocketNotifier] = []
+        self.available = False
+        self._keyboards: list = []
+        self._pointers: list = []
+        self._touch: dict[int, _Touch] = {}
+        self._notifiers: dict[int, QSocketNotifier] = {}
         self._scanned = 0.0
         self._grabbed = False
-        self._buffer: list[tuple[int, int]] = []
-        self._held: set[int] = set()  # pressed during the grab and not released yet
+        self._wanted = False  # start() called, waiting for the keys to be released
+        self._watch_pointer = False
+        self._down: set[int] = set()  # keys pressed while grabbed (posted to Qt)
+        self._meta_alone = False
+        self._combo = (Qt.Key.Key_Period, Qt.KeyboardModifier.MetaModifier)
         self._xkb: Xkb | None = None
-        self._safety = QTimer(self, singleShot=True, interval=MAX_GRAB_MS, timeout=self.release)
-        self.available = False
+        self._repeat_key = 0
+        self._repeat_delay, self._repeat_rate = 600, 25
+        self._repeat = QTimer(self, singleShot=True, timeout=self._do_repeat)
+        self._beat = time.monotonic()
+        self._heartbeat = QTimer(self, interval=250, timeout=self._tick)
+        self._outside_check = QTimer(self, singleShot=True, interval=40, timeout=self._check_outside)
         if evdev is not None:
             try:
                 self._xkb = Xkb()
+                self._xkb.reset()
                 self._scan()
-                self.available = bool(self._devices)
+                self.available = bool(self._keyboards)
             except (OSError, AttributeError) as exc:
-                log("keygrab unavailable", exc)
-        log("keygrab", "available" if self.available else "unavailable", [d.name for d in self._devices])
+                log("keyboard capture unavailable:", exc)
+        log("keyboard capture", "available" if self.available else "unavailable", [d.name for d in self._keyboards])
+        if self.available:
+            threading.Thread(target=self._watchdog, daemon=True).start()
+
+    # -- devices ------------------------------------------------------------------
 
     def _scan(self) -> None:
-        for n in self._notifiers:
+        for n in self._notifiers.values():
             n.setEnabled(False)
+            n.deleteLater()
         self._notifiers.clear()
-        for d in self._devices:
+        for d in self._keyboards + self._pointers:
             d.close()
-        self._devices = []
+        self._keyboards, self._pointers, self._touch = [], [], {}
         for path in evdev.list_devices():
             try:
                 dev = evdev.InputDevice(path)
             except OSError:
                 continue
-            keys = dev.capabilities().get(ecodes.EV_KEY, [])
-            if ecodes.KEY_ENTER in keys and ecodes.KEY_A in keys and "ydotool" not in dev.name.lower():
-                self._devices.append(dev)
-                n = QSocketNotifier(dev.fd, QSocketNotifier.Type.Read, self)
-                n.activated.connect(lambda *_args, d=dev: self._read(d))
-                n.setEnabled(False)
-                self._notifiers.append(n)
+            caps = dev.capabilities()
+            keys = caps.get(ecodes.EV_KEY, [])
+            props = dev.input_props()
+            if "ydotool" in dev.name.lower():
+                dev.close()  # our own virtual keyboard must keep working while we hold the real ones
+            elif ecodes.KEY_ENTER in keys and ecodes.KEY_A in keys:
+                self._keyboards.append(dev)
+            elif ecodes.INPUT_PROP_DIRECT not in props and (ecodes.BTN_LEFT in keys or ecodes.BTN_TOUCH in keys):
+                self._pointers.append(dev)
+                if ecodes.BTN_TOUCH in keys:
+                    self._touch[dev.fd] = _Touch(dev)
             else:
                 dev.close()
+                continue
+            n = QSocketNotifier(dev.fd, QSocketNotifier.Type.Read, self)
+            n.activated.connect(lambda *_args, d=dev: self._read(d))
+            n.setEnabled(False)
+            self._notifiers[dev.fd] = n
         self._scanned = time.monotonic()
+
+    def _enable(self, devices: list, on: bool) -> None:
+        for d in devices:
+            n = self._notifiers.get(d.fd)
+            if n is not None:
+                n.setEnabled(on)
+
+    def _keys_down(self) -> bool:
+        try:
+            return any(d.active_keys() for d in self._keyboards)
+        except OSError:
+            self._scan()
+            return False
+
+    # -- public -------------------------------------------------------------------
 
     @property
     def grabbed(self) -> bool:
         return self._grabbed
 
-    def _keys_down(self) -> bool:
-        try:
-            return any(d.active_keys() for d in self._devices)
-        except OSError:
-            self._scan()
-            return False
+    def set_shortcut(self, shortcut: str) -> None:
+        seq = QKeySequence(shortcut)
+        if seq.count():
+            combo = seq[0]
+            self._combo = (combo.key(), combo.keyboardModifiers())
 
-    def acquire(self, ready: Callable[[], None]) -> None:
-        """Grab the keyboards (waiting briefly if keys are still held), then call `ready`."""
+    def start(self) -> None:
+        """Take the keyboard as soon as no key is held (the shortcut's keys are usually still
+        down: grabbing them would leave the compositor thinking they never went up)."""
         if not self.available or self._grabbed:
-            ready()
             return
         if time.monotonic() - self._scanned > 30:
             self._scan()
-        start = time.monotonic()
-
-        def attempt() -> None:
-            if self._keys_down() and (time.monotonic() - start) * 1000 < WAIT_KEYS_UP_MS:
-                QTimer.singleShot(8, attempt)
+            self.available = bool(self._keyboards)
+            if not self.available:
                 return
-            if not self._keys_down():
-                self._grab()
-            ready()
-
-        attempt()
-
-    def _grab(self) -> None:
-        grabbed = []
-        try:
-            for d in self._devices:
-                d.grab()
-                grabbed.append(d)
-        except OSError as exc:
-            log("grab failed", exc)
-            for d in grabbed:
-                try:
-                    d.ungrab()
-                except OSError:
-                    pass
+        self._wanted = True
+        if self._keys_down():
+            self._enable(self._keyboards, True)  # read (not grab) until they are released
             return
-        self._grabbed = True
-        self._buffer.clear()
-        self._xkb.reset()
-        for n in self._notifiers:
-            n.setEnabled(True)
-        self._safety.start()
-        log("keyboard grabbed")
+        self._grab()
 
-    def _read(self, dev) -> None:
-        try:
-            for ev in dev.read():
-                if ev.type != ecodes.EV_KEY or ev.value == 2:
-                    continue
-                if self._grabbed:
-                    self._buffer.append((ev.code, ev.value))
-                elif ev.code in self._held and ev.value == 0:
-                    # Released after the grab ended: the compositor never saw the press, so we finish it.
-                    self._held.discard(ev.code)
-                    self._post(ev.code, False)
-        except (OSError, BlockingIOError):
-            pass
-        if not self._grabbed and not self._held:
-            for n in self._notifiers:
-                n.setEnabled(False)
-
-    def _post(self, code: int, down: bool) -> None:
-        widget = self.target()
-        if widget is not None:
-            QCoreApplication.postEvent(widget, self._xkb.event(code, down))
-
-    def release(self) -> None:
-        """Give the keyboards back and replay what was typed meanwhile into the picker."""
+    def stop(self) -> None:
+        self._wanted = False
         if not self._grabbed:
+            self._enable(self._keyboards, False)
             return
-        self._safety.stop()
-        for d in self._devices:
-            try:
-                for ev in d.read():  # drain what arrived just now
-                    if ev.type == ecodes.EV_KEY and ev.value != 2:
-                        self._buffer.append((ev.code, ev.value))
-            except (OSError, BlockingIOError):
-                pass
+        self._repeat.stop()
+        self._heartbeat.stop()
+        for d in self._keyboards:
             try:
                 d.ungrab()
             except OSError:
                 pass
         self._grabbed = False
-        down: set[int] = set()
-        for code, value in self._buffer:
-            self._post(code, value == 1)
-            (down.add if value == 1 else down.discard)(code)
-        self._held = down
-        log("keyboard released; replayed", len(self._buffer), "events; still held", sorted(down))
-        self._buffer.clear()
-        if not self._held:
-            for n in self._notifiers:
-                n.setEnabled(False)
+        self._enable(self._keyboards, False)
+        for code in list(self._down):  # keep Qt's idea of the keys consistent
+            self._post(code, False)
+        self._down.clear()
+        log("keyboard released")
+        self.grabbed_changed.emit(False)
+
+    def watch_pointer(self, on: bool) -> None:
+        self._watch_pointer = on
+        self._enable(self._pointers, on)
+
+    # -- grab ---------------------------------------------------------------------
+
+    def _grab(self) -> None:
+        grabbed = []
+        try:
+            for d in self._keyboards:
+                d.grab()
+                grabbed.append(d)
+        except OSError as exc:
+            log("grab failed:", exc)
+            for d in grabbed:
+                try:
+                    d.ungrab()
+                except OSError:
+                    pass
+            self._wanted = False
+            return
+        self._wanted = False
+        self._grabbed = True
+        self._down.clear()
+        self._meta_alone = False
+        leds = set()
+        for d in self._keyboards:
+            try:
+                leds.update(d.leds())
+            except OSError:
+                pass
+        try:
+            group = current_layout()
+        except Exception:
+            group = 0
+        self._xkb.reset(group, caps=ecodes.LED_CAPSL in leds, num=ecodes.LED_NUML in leds)
+        delay = _kconfig("kcminputrc", "Keyboard", "RepeatDelay")
+        rate = _kconfig("kcminputrc", "Keyboard", "RepeatRate")
+        self._repeat_delay = int(delay) if delay.isdigit() else 600
+        self._repeat_rate = max(1, int(float(rate))) if rate.replace(".", "", 1).isdigit() else 25
+        self._no_repeat = _kconfig("kcminputrc", "Keyboard", "KeyRepeat") == "nothing"
+        self._enable(self._keyboards, True)
+        self._beat = time.monotonic()
+        self._heartbeat.start()
+        log("keyboard grabbed")
+        self.grabbed_changed.emit(True)
+
+    def _read(self, dev) -> None:
+        try:
+            events = list(dev.read())
+        except (OSError, BlockingIOError):
+            return
+        if dev in self._pointers:
+            self._pointer_events(dev, events)
+            return
+        for ev in events:
+            if ev.type != ecodes.EV_KEY or ev.value == 2:  # kernel autorepeat: we repeat with Plasma's rate
+                continue
+            if not self._grabbed:
+                if self._wanted and not self._keys_down():
+                    self._grab()
+                continue
+            self._key(ev.code, ev.value == 1)
+
+    def _key(self, code: int, down: bool) -> None:
+        if down:
+            self._down.add(code)
+        elif code not in self._down:
+            return  # pressed before the grab
+        else:
+            self._down.discard(code)
+        event = self._xkb.event(code, down)
+        if event is None:
+            return
+        mods = event.modifiers()
+        if down:
+            key = event.key()
+            if key == Qt.Key.Key_Meta:
+                self._meta_alone = True
+            else:
+                self._meta_alone = False
+            if (key, mods) == self._combo or (key == self._combo[0] and mods == self._combo[1]):
+                self.shortcut.emit()
+                return
+            if key != Qt.Key.Key_Meta and (mods & Qt.KeyboardModifier.MetaModifier or
+                                           (mods & Qt.KeyboardModifier.AltModifier and key in (Qt.Key.Key_Tab, Qt.Key.Key_F4))):
+                self.system_key.emit()
+                return
+        elif event.key() == Qt.Key.Key_Meta and self._meta_alone:
+            self.system_key.emit()  # Meta tapped alone: the launcher
+            return
+        self._send(event)
+        self._repeat.stop()
+        if down and code not in MOD_KEYS and not self._no_repeat and self._xkb.repeats(code):
+            self._repeat_key = code
+            self._repeat.start(self._repeat_delay)
+
+    def _do_repeat(self) -> None:
+        code = self._repeat_key
+        if not self._grabbed or code not in self._down:
+            return
+        event = self._xkb.event(code, True, autorepeat=True)
+        if event is not None:
+            self._send(event)
+        self._repeat.start(max(10, 1000 // self._repeat_rate))
+
+    def _send(self, event: QKeyEvent) -> None:
+        widget = self.target()
+        if widget is not None:
+            QCoreApplication.postEvent(widget, event)
+
+    def _post(self, code: int, down: bool) -> None:
+        event = self._xkb.event(code, down)
+        if event is not None:
+            self._send(event)
+
+    # -- pointer --------------------------------------------------------------------
+
+    def _pointer_events(self, dev, events) -> None:
+        if not self._watch_pointer:
+            return
+        touch = self._touch.get(dev.fd)
+        for ev in events:
+            clicked = ev.type == ecodes.EV_KEY and ev.value == 1 and ev.code in (
+                ecodes.BTN_LEFT, ecodes.BTN_RIGHT, ecodes.BTN_MIDDLE)
+            if touch is not None and touch.event(ev):
+                clicked = True
+            if clicked:
+                self._outside_check.start()  # let Qt process the pointer events first
+
+    def _check_outside(self) -> None:
+        if not any(w.isVisible() and w.underMouse() for w in QApplication.topLevelWidgets()):
+            log("click outside")
+            self.outside_click.emit()
+
+    # -- safety -----------------------------------------------------------------------
+
+    def _tick(self) -> None:
+        self._beat = time.monotonic()
+
+    def _watchdog(self) -> None:
+        """Runs in a thread: if the UI hangs while holding the keyboard, release it."""
+        while True:
+            time.sleep(0.5)
+            if self._grabbed and time.monotonic() - self._beat > WATCHDOG_S:
+                for d in list(self._keyboards):
+                    try:
+                        d.ungrab()
+                    except OSError:
+                        pass
+                self._grabbed = False

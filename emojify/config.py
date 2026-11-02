@@ -1,8 +1,9 @@
-"""User configuration stored in ~/.config/emojify/config.toml."""
+"""User configuration stored in config.toml (~/.config/emojify, or %APPDATA%\\Emojify on Windows)."""
 
 from __future__ import annotations
 
 import os
+import sys
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -40,6 +41,7 @@ class General:
 class Insertion:
     method: str = "paste"  # paste (pegar solo con ydotool) | clipboard (solo copiar)
     keep_in_clipboard: bool = False  # dejar el emoji en el portapapeles en vez de restaurar el anterior
+    capture_keyboard: bool = True  # el chat conserva el foco; Emojify lee el teclado mientras está abierto
     paste_delay_ms: int = 0  # terminals always wait at least TERMINAL_MIN_DELAY_MS
     terminals: list[str] = field(default_factory=lambda: list(DEFAULT_TERMINALS))
 
@@ -60,8 +62,9 @@ class Window:
 @dataclass
 class System:
     autostart: bool = True
-    tray_icon: bool = False
+    tray_icon: bool = sys.platform == "win32"  # Windows: the usual place to reach a resident app
     check_updates: bool = True
+    check_app_updates: bool = True  # avisar cuando haya una versión nueva de Emojify
 
 
 @dataclass
@@ -152,6 +155,8 @@ COMMENTS = {
     "insertion": {
         "method": "paste = insertar solo en la ventana activa | clipboard = solo copiar al portapapeles",
         "keep_in_clipboard": "Dejar el emoji copiado en el portapapeles (false = restaurar lo que había antes)",
+        "capture_keyboard": "Mientras el selector está abierto, Emojify lee el teclado y el chat no pierde el foco"
+                            " (más rápido; nunca envía el mensaje por error)",
         "paste_delay_ms": "Espera extra tras devolver el foco antes de pegar (ms); las terminales esperan al menos 20",
         "terminals": "Clases de ventana que se tratan como terminal (pegan con Ctrl+Shift+V)",
     },
@@ -170,6 +175,7 @@ COMMENTS = {
         "autostart": "Iniciar con la sesión",
         "tray_icon": "Mostrar icono en la bandeja del sistema",
         "check_updates": "Buscar datos de emojis nuevos (una vez al día)",
+        "check_app_updates": "Avisar cuando haya una versión nueva de Emojify (una vez al día)",
     },
 }
 

@@ -147,7 +147,9 @@ workspace.windowAdded.connect(function (w) {
     place(w, opts);
     w.captionChanged.connect(onCaption);
     w.interactiveMoveResizeFinished.connect(function () { reportPosition(w); });
-    workspace.activeWindow = w;
+    if (!opts.passive) {
+        workspace.activeWindow = w;  // otherwise the chat keeps the focus (Emojify reads the keyboard itself)
+    }
 });
 
 workspace.windowRemoved.connect(function (w) {

@@ -1,0 +1,77 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  linux-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest PySide6-Essentials
+      - run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Dependencies
+        run: pip install PySide6-Essentials pyinstaller pillow pytest
+      - name: Twemoji font (Segoe UI Emoji has no flags)
+        shell: bash
+        run: |
+          mkdir -p emojify/resources/fonts
+          curl -fsSL -o emojify/resources/fonts/Twemoji.Mozilla.ttf \
+            https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf
+      - name: Unit tests
+        run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: End-to-end (from source)
+        run: python tools/win_e2e.py e2e-source python -m emojify
+      - name: Icon
+        run: python -c "from PIL import Image; Image.open('emojify/resources/emojify.png').save('packaging/windows/emojify.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+      - name: PyInstaller
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name Emojify
+          --icon packaging/windows/emojify.ico
+          --add-data "emojify/resources;emojify/resources"
+          --add-data "emojify/locales;emojify/locales"
+          --hidden-import emojify.app --hidden-import emojify.winhook --hidden-import emojify.win
+          --hidden-import emojify.ipc --hidden-import emojify.ui.settings --hidden-import PySide6.QtSvg
+          --exclude-module emojify.kde --exclude-module emojify.keygrab --exclude-module emojify.wlclip
+          --exclude-module emojify.insert --exclude-module tkinter
+          --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQuickWidgets
+          --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtPdf --exclude-module PySide6.QtWebEngineCore
+          packaging/windows/launch.py
+      - name: End-to-end (built app)
+        run: python tools/win_e2e.py e2e-exe dist/Emojify/Emojify.exe
+      - name: Installer
+        shell: pwsh
+        run: |
+          $version = python -c "import emojify; print(emojify.__version__)"
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$version" packaging/windows/emojify.iss
+          Compress-Archive -Path dist/Emojify -DestinationPath "dist/Emojify-$version-windows-portable.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emojify-windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+            e2e-source/
+            e2e-exe/

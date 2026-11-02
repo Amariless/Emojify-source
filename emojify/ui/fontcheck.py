@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from functools import lru_cache
 import json
 from pathlib import Path
 
@@ -14,7 +15,13 @@ from ..emojidata import EmojiDB
 EMOJI_FAMILY = "Noto Color Emoji"
 
 
+@lru_cache(maxsize=1)
 def emoji_family() -> str:
+    # Windows build: Twemoji ships with the app (Segoe UI Emoji has no flags and lags behind Unicode).
+    for font in sorted((Path(__file__).parent.parent / "resources" / "fonts").glob("*.ttf")):
+        loaded = QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(font)))
+        if loaded:
+            return loaded[0]
     families = QFontDatabase.families()
     if EMOJI_FAMILY in families:
         return EMOJI_FAMILY

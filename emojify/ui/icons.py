@@ -13,6 +13,7 @@ _S = 'fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round" stroke
 SVG: dict[str, str] = {
     "recent": f'<circle cx="12" cy="12" r="9" {_S}/><path d="M12 7v5l3.2 2" {_S}/>',
     "favorites": f'<path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" {_S}/>',
+    "favorite_mark": '<path d="M12 2.2l3 6.1 6.7.9-4.9 4.6 1.2 6.6L12 17.2l-6 3.2 1.2-6.6-4.9-4.6 6.7-.9z"/>',
     "smileys": f'<circle cx="12" cy="12" r="9" {_S}/><path d="M8.3 14.2c.9 1.5 2.2 2.3 3.7 2.3s2.8-.8 3.7-2.3" {_S}/>'
                '<circle cx="9" cy="9.8" r="1.2"/><circle cx="15" cy="9.8" r="1.2"/>',
     "people": f'<circle cx="12" cy="7.8" r="3.8" {_S}/><path d="M4.5 20.5c.6-4 3.6-6.6 7.5-6.6s6.9 2.6 7.5 6.6" {_S}/>',

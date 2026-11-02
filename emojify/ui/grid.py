@@ -17,6 +17,7 @@ class EmojiModel(QAbstractListModel):
     def __init__(self) -> None:
         super().__init__()
         self._items: list[tuple[Emoji | None, str]] = []
+        self.locales: list[str] = ["en"]  # for the names in tooltips and for screen readers
 
     def set_items(self, items: list[tuple[Emoji | None, str]]) -> None:
         self.beginResetModel()
@@ -34,6 +35,8 @@ class EmojiModel(QAbstractListModel):
             return text
         if role == EmojiRole:
             return emoji
+        if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole) and emoji is not None:
+            return emoji.name(self.locales).capitalize()
         return None
 
     def item(self, row: int) -> tuple[Emoji | None, str] | None:
@@ -81,9 +84,10 @@ class EmojiDelegate(QStyledItemDelegate):
         painter.setPen(c.text if c else Qt.GlobalColor.black)
         painter.drawText(option.rect, Qt.AlignmentFlag.AlignCenter, text)
         if text in self.favorites and self.view.mark_favorites and c:
+            # Filled star tucked inside the rounded corner of the cell (radius 9), clear of the border.
             size = max(9, self.font.pixelSize() // 3)
-            star = icons._pixmap("favorites", c.accent.rgba(), size, max(2.0, painter.device().devicePixelRatioF()))
-            painter.drawPixmap(r.right() - size, r.top() + 1, star)
+            star = icons._pixmap("favorite_mark", c.accent.rgba(), size, max(2.0, painter.device().devicePixelRatioF()))
+            painter.drawPixmap(r.right() - size - 3, r.top() + 4, star)
         painter.restore()
 
 
