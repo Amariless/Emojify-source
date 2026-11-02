@@ -13,7 +13,7 @@ dependencies = ["PySide6>=6.5"]
 optional-dependencies = { keygrab = ["evdev>=1.6"] }
 
 [project.scripts]
-emojify = "emojify.__main__:main"
+emojify = "emojify.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["emojify*"]

@@ -14,7 +14,7 @@ from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import APP_ID, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__, config, emojidata, i18n, paths, state
-from .__main__ import UP_TO_DATE, UPDATED_NO_NEW, update_data
+from .cli import UP_TO_DATE, UPDATED_NO_NEW, update_data
 from .debug import install_error_log, log
 from .desktop import WINDOWS, backend as desk
 from .i18n import _

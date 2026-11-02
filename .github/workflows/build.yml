@@ -49,7 +49,7 @@ jobs:
           --icon packaging/windows/emojify.ico
           --add-data "emojify/resources;emojify/resources"
           --add-data "emojify/locales;emojify/locales"
-          --hidden-import emojify.app --hidden-import emojify.winhook --hidden-import emojify.win
+          --hidden-import emojify.app --hidden-import emojify.cli --hidden-import emojify.winhook --hidden-import emojify.win
           --hidden-import emojify.ipc --hidden-import emojify.ui.settings --hidden-import PySide6.QtSvg
           --exclude-module emojify.kde --exclude-module emojify.keygrab --exclude-module emojify.wlclip
           --exclude-module emojify.insert --exclude-module tkinter

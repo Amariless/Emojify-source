@@ -1,0 +1,175 @@
+"""Command line entry point."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+
+from . import DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__
+
+
+def call_daemon(method: str, *args: str, start: bool = False) -> bool:
+    """Call the running daemon. With start=False it fails if no instance is running."""
+    if sys.platform == "win32":
+        from . import ipc
+
+        return ipc.call(method)
+    cmd = ["dbus-send", "--session", "--print-reply", f"--dest={DBUS_SERVICE}", DBUS_PATH,
+           f"{DBUS_INTERFACE}.{method}", *args]
+    if not start:
+        probe = subprocess.run(
+            ["dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+             "org.freedesktop.DBus.NameHasOwner", f"string:{DBUS_SERVICE}"],
+            capture_output=True, text=True)
+        if "boolean true" not in probe.stdout:
+            return False
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+UP_TO_DATE = 10  # results of update_data(): nothing changed,
+UPDATED_NO_NEW = 11  # or new data without new emojis (translations, fixes); 0 = new emojis
+
+
+def update_data(force: bool) -> tuple[int, str]:
+    """Download newer emoji data. Returns (0 | UP_TO_DATE | UPDATED_NO_NEW | error code, message)."""
+    from . import builder, config, i18n, paths
+    from .i18n import _
+
+    cfg = config.load()
+    i18n.set_language(cfg.general.ui_language)
+    current = None
+    for path in (paths.USER_EMOJI_FILE, paths.BUNDLED_EMOJI_FILE):
+        try:
+            current = builder.load(path)
+            break
+        except Exception:
+            continue
+    try:
+        changed, msg = builder.update(paths.USER_EMOJI_FILE, cfg.general.languages, current=current, force=force)
+    except builder.DataError as exc:
+        return 2, _("Datos descargados inválidos, se mantiene la versión anterior: {error}").format(error=exc)
+    except Exception as exc:  # network errors must never break anything
+        return 1, _("No se pudo actualizar (se mantiene la versión anterior): {error}").format(error=exc)
+    if not changed:
+        return UP_TO_DATE, msg
+    try:
+        added = len({e["e"] for e in builder.load(paths.USER_EMOJI_FILE)["emojis"]}
+                    - {e["e"] for e in (current or {}).get("emojis", [])})
+    except Exception:
+        added = 0
+    if added:
+        return 0, _("{n} emojis nuevos disponibles.").format(n=added) + " " + msg
+    return UPDATED_NO_NEW, msg
+
+
+def cmd_update(force: bool) -> int:
+    code, msg = update_data(force)
+    print(msg, file=sys.stdout if code in (0, UP_TO_DATE, UPDATED_NO_NEW) else sys.stderr)
+    return code
+
+
+def cmd_setup() -> int:
+    """Per-user desktop setup (used by the installer and the PKGBUILD hint)."""
+    from PySide6.QtGui import QGuiApplication
+
+    from . import config, paths, state
+    from .app import exec_path
+
+    QGuiApplication(["emojify", "-platform", "offscreen"])
+    cfg = config.load() if paths.CONFIG_FILE.exists() else config.first_run()
+    if sys.platform == "win32":
+        from . import win
+
+        config.save(cfg)
+        win.set_autostart(cfg.system.autostart, exec_path())
+        return 0
+    from . import kde
+
+    st = state.load()
+    changes = kde.free_shortcut(cfg.general.shortcut)
+    running = kde.install_kwin_script()
+    kde.set_shortcut(cfg.general.shortcut)
+    st.shortcut_conflict_resolved = True
+    state.save(st)
+    config.save(cfg)
+    kde.set_autostart(cfg.system.autostart, exec_path())
+    print(f"Script de KWin: {'activo' if running else 'NO cargado'}")
+    print(f"Atajo: {cfg.general.shortcut}")
+    for c in changes:
+        print("Conflicto resuelto:", c)
+    return 0 if running else 1
+
+
+def cmd_unsetup() -> int:
+    from PySide6.QtGui import QGuiApplication
+
+    from .app import exec_path
+
+    QGuiApplication(["emojify", "-platform", "offscreen"])
+    call_daemon("Quit")
+    if sys.platform == "win32":
+        from . import win
+
+        win.set_autostart(False, exec_path())
+        return 0
+    from . import kde
+
+    kde.uninstall_kwin_script()
+    kde.set_autostart(False, exec_path())
+    # Give Meta+. back to Plasma's emoji selector.
+    emojier = ["org.kde.plasma.emojier.desktop", "_launch", "Selector de emojis", "Selector de emojis"]
+    codes = kde.key_codes("Meta+.") + kde.key_codes("Meta+Ctrl+Alt+Shift+Space")
+    kde._set_foreign(emojier, codes)
+    print("Integración con KDE eliminada; Meta+. vuelve al selector de emojis de Plasma.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="emojify", description="Selector de emojis")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--daemon", action="store_true", help="iniciar en segundo plano sin mostrar la ventana")
+    group.add_argument("--show", action="store_true", help="mostrar el selector (por defecto: alternar)")
+    group.add_argument("--settings", action="store_true", help="abrir la ventana de ajustes")
+    group.add_argument("--update", action="store_true", help="descargar los datos de emojis más recientes")
+    group.add_argument("--quit", action="store_true", help="cerrar la instancia en ejecución")
+    group.add_argument("--setup", action="store_true", help="configurar la integración con el escritorio (atajo, inicio)")
+    group.add_argument("--unsetup", action="store_true", help="quitar la integración con el escritorio")
+    parser.add_argument("--force", action="store_true", help="con --update: descargar aunque no haya versión nueva")
+    parser.add_argument("--version", action="version", version=f"emojify {__version__}")
+    args = parser.parse_args(argv)
+
+    if args.update:
+        code = cmd_update(args.force)
+        if code in (0, UPDATED_NO_NEW):
+            call_daemon("Reload")
+        return 0 if code in (UP_TO_DATE, UPDATED_NO_NEW) else code
+    if args.setup:
+        return cmd_setup()
+    if args.unsetup:
+        return cmd_unsetup()
+    if args.quit:
+        return 0 if call_daemon("Quit") else 1
+
+    if args.daemon:
+        from .app import run_daemon
+
+        return run_daemon()
+    if sys.platform == "win32" and not (args.settings or args.show):
+        # Started from the Start menu: open the settings if already running, else start quietly.
+        if call_daemon("Settings"):
+            return 0
+        from .app import run_daemon
+
+        return run_daemon(show="welcome")
+    method = "Settings" if args.settings else "Show" if args.show else "Toggle"
+    margs = ["string:", "string:", "string:"] if method == "Toggle" else []
+    if call_daemon(method, *margs):
+        return 0
+    from .app import run_daemon  # no instance running: become the daemon
+
+    return run_daemon(show="settings" if args.settings else "picker")
+
