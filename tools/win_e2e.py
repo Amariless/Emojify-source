@@ -137,7 +137,11 @@ def main() -> int:
     for f in ("chat.txt", "sent.txt"):
         (OUT / f).unlink(missing_ok=True)
     APP_LOG.unlink(missing_ok=True)
-    env = dict(os.environ, EMOJIFY_DEBUG="1")
+    # Own config folder, in "keep open" mode: every Enter inserts and none may reach the chat.
+    appdata = OUT / "appdata"
+    (appdata / "Emojify").mkdir(parents=True, exist_ok=True)
+    (appdata / "Emojify" / "config.toml").write_text("[general]\nclose_on_select = false\n", encoding="utf-8")
+    env = dict(os.environ, EMOJIFY_DEBUG="1", APPDATA=str(appdata))
     chat = subprocess.Popen([sys.executable, "-c", TARGET])
     log = open(OUT / "daemon.log", "w", encoding="utf-8")
     daemon = subprocess.Popen(CMD + ["--daemon"], env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -175,7 +179,7 @@ def main() -> int:
         else:
             print("OK: 6 emojis typed, no Enter reached the chat while the picker was open")
     finally:
-        subprocess.run(CMD + ["--quit"], timeout=20)
+        subprocess.run(CMD + ["--quit"], env=env, timeout=20)
         time.sleep(1)
         for p in (daemon, chat):
             if p.poll() is None:

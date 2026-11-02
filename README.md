@@ -86,7 +86,8 @@ No mezcles las dos opciones. Si ya usaste `install.sh`, primero ejecuta `./unins
 | Ctrl+0 … Ctrl+5 | Tono de piel: amarillo, claro … oscuro |
 | Ctrl+, | Ajustes |
 
-**Modo "seguir abierta"** (`close_on_select = false`, el predeterminado): cada Enter o clic inserta al
+**Modo "seguir abierta"** (desactiva *Cerrar la ventana al elegir un emoji* en los ajustes, o usa Shift+Enter
+para un solo emoji): cada Enter o clic inserta al
 instante y el selector sigue abierto, así que puedes poner varios seguidos, moverte con las flechas o buscar
 otro. Si haces **clic en el chat** para seguir escribiendo, el teclado vuelve al chat y los clics en los emojis
 siguen insertando. Para volver a buscar, haz clic en el buscador o pulsa Meta+..
@@ -148,8 +149,8 @@ Probado en: apps Qt nativas de Wayland, apps XWayland, Konsole, Brave/Chromium y
 ## Qué toca en KDE
 
 - **Script de KWin** `~/.local/share/kwin/scripts/emojify` (activado en `kwinrc` → `[Plugins] emojifyEnabled`).
-  Registra el atajo, coloca y enfoca la ventana (en Wayland las apps no pueden posicionarse solas),
-  devuelve el foco al chat en modo "seguir abierta" y avisa cuándo vuelve el foco. Emojify le manda
+  Registra el atajo y coloca la ventana (en Wayland las apps no pueden posicionarse solas). Sin captura del
+  teclado, también le da el foco al selector y se lo devuelve al chat para pegar. Emojify le manda
   órdenes a través del título de su ventana, porque un script de KWin no puede recibir llamadas D-Bus.
   Lo ves en *Ajustes del sistema → Gestión de ventanas → Scripts de KWin*.
 - **Regla de ventana** "Emojify: no robar el foco al hacer clic" en `kwinrulesrc`. Solo afecta al selector
