@@ -122,6 +122,7 @@ def read(name: str) -> str:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     for f in ("chat.txt", "sent.txt"):
         (OUT / f).unlink(missing_ok=True)
     env = dict(os.environ, EMOJIFY_DEBUG="1")
