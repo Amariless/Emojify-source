@@ -49,7 +49,7 @@ def test_position_and_pin(tmp_path):
     cfg = config.load(path)
     assert cfg.window.position == "tray"  # old value from 0.1 falls back to the new default
     assert cfg.window.pinned is True
-    assert config.Config().system.tray_icon is False
+    assert config.Config().system.tray_icon is (sys.platform == "win32")
     st = state.State(pinned_pos={"DP-1": [10, 20], "HDMI-A-1": [5, 900]})
     state.save(st, tmp_path / "s.json")
     assert state.load(tmp_path / "s.json").pinned_pos == {"DP-1": [10, 20], "HDMI-A-1": [5, 900]}
