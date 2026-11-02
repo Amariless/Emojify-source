@@ -39,6 +39,8 @@ jobs:
         run: python -m pytest -q
         env:
           QT_QPA_PLATFORM: offscreen
+      - name: Emoji font probe
+        run: python tools/win_fontprobe.py fontprobe
       - name: End-to-end (from source)
         run: python tools/win_e2e.py e2e-source python -m emojify
       - name: Icon
@@ -76,3 +78,4 @@ jobs:
             dist/*.zip
             e2e-source/
             e2e-exe/
+            fontprobe/
