@@ -548,6 +548,9 @@ def run_daemon(show: str = "") -> int:
         import ctypes
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Emojify")  # own taskbar icon
+        # Qt's DirectWrite engine paints the bundled Twemoji (a COLR font loaded by the app) blank; FreeType
+        # draws it in color, flags included.
+        os.environ.setdefault("QT_QPA_PLATFORM", "windows:fontengine=freetype")
     qapp = QApplication(sys.argv[:1])
     qapp.setApplicationName(APP_ID)  # no display name: Qt would append it to the picker's title
     qapp.setApplicationVersion(__version__)
