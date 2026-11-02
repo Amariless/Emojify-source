@@ -266,6 +266,7 @@ class KeyCapture(QObject):
             props = dev.input_props()
             if "ydotool" in dev.name.lower():
                 dev.close()  # our own virtual keyboard must keep working while we hold the real ones
+                continue
             elif ecodes.KEY_ENTER in keys and ecodes.KEY_A in keys:
                 self._keyboards.append(dev)
             elif ecodes.INPUT_PROP_DIRECT not in props and (ecodes.BTN_LEFT in keys or ecodes.BTN_TOUCH in keys):

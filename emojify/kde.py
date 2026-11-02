@@ -6,6 +6,7 @@ import filecmp
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from . import ICON_NAME, paths
@@ -84,7 +85,11 @@ def install_kwin_script() -> bool:
         _dbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", f"string:{KWIN_SCRIPT_ID}")
     if changed or not kwin_script_loaded():
         kwin_reconfigure()
-    return kwin_script_loaded()
+    for _ in range(30):  # KWin loads it asynchronously after the reconfigure
+        if kwin_script_loaded():
+            return True
+        time.sleep(0.1)
+    return False
 
 
 RULE_GROUP = "emojify-picker-nofocus"
