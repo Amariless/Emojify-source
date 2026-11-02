@@ -45,7 +45,7 @@ jobs:
         run: python -c "from PIL import Image; Image.open('emojify/resources/emojify.png').save('packaging/windows/emojify.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
       - name: PyInstaller
         run: >
-          pyinstaller --noconfirm --clean --windowed --name Emojify
+          pyinstaller --noconfirm --clean --windowed --name Emojify --paths .
           --icon packaging/windows/emojify.ico
           --add-data "emojify/resources;emojify/resources"
           --add-data "emojify/locales;emojify/locales"
