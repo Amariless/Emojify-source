@@ -1,3 +1,5 @@
+import sys
+
 from emojify import config, state
 
 
