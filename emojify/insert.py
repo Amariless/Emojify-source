@@ -147,6 +147,7 @@ class Inserter(QObject):
     REFOCUS_DELAY_MS = 60  # the target must keep the focus until it finished pasting (Chromium needs ~10 ms)
     PASTE_GAP_MS = 40  # between two pastes into the same window (Chromium drops overlapping pastes)
     SETTLE_MS = 4  # clipboard managers read a new clipboard within a few ms (see DataControl.set)
+    UNOBSERVED_READ_MS = 60  # time given to the target when a clipboard keeper serves the paste for us
 
     IDLE, WAIT_FOCUS, PASTING, RESTORE = range(4)
 
@@ -164,6 +165,7 @@ class Inserter(QObject):
         self._snapshotting = False
         self._focused = False
         self._keys_sent = False
+        self._taken = False
         self._terminal = False
         self._activation_timer = QTimer(self, singleShot=True, timeout=lambda: self._paste(None))
         self._read_timer = QTimer(self, singleShot=True, timeout=self._read_timeout)
@@ -196,11 +198,12 @@ class Inserter(QObject):
     def _offer(self, text: str) -> None:
         self._text = text
         self._keys_sent = False
+        self._taken = False
         if self.dc is not None:
             raw = text.encode()
             data = {fmt: raw for fmt in TEXT_FORMATS}
             data[KLIPPER_HINT] = b"secret"
-            if self.dc.set(data, self._on_send, settle_ms=self.SETTLE_MS):
+            if self.dc.set(data, self._on_send, settle_ms=self.SETTLE_MS, on_taken=self._on_taken):
                 return
         QGuiApplication.clipboard().setMimeData(_EmojiMime(text, self._on_read, secret=True))
 
@@ -208,6 +211,15 @@ class Inserter(QObject):
         log("clipboard read:", mime, "after keys" if self._keys_sent else "before keys")
         if mime in TEXT_FORMATS:
             self._on_read()
+
+    def _on_taken(self) -> None:
+        """A clipboard keeper (wl-clip-persist, ...) copied the emoji and now owns the clipboard.
+
+        The target reads from it, so its read can't be seen: the paste is assumed to work."""
+        log("clipboard taken over by another client")
+        self._taken = True
+        if self._read_timer.isActive():
+            self._read_timer.start(self.UNOBSERVED_READ_MS)
 
     def set_plain(self, text: str) -> None:
         """Plain copy (it shows up in Klipper's history)."""
@@ -285,12 +297,15 @@ class Inserter(QObject):
             return
         self._keys_sent = True
         log("keys sent", self._text)
-        self._read_timer.start(self.READ_TIMEOUT_MS)
+        self._read_timer.start(self.UNOBSERVED_READ_MS if self._taken else self.READ_TIMEOUT_MS)
 
     def _on_read(self) -> None:
         if self._state != self.PASTING or not self._keys_sent or not self._read_timer.isActive():
             return
         self._read_timer.stop()
+        self._target_read()
+
+    def _target_read(self) -> None:
         log("target read clipboard", self._text)
         if self._queue:
             # Still in the target: paste everything chosen meanwhile at once.
@@ -334,6 +349,9 @@ class Inserter(QObject):
         self.finished.emit(True, "")
 
     def _read_timeout(self) -> None:
+        if self._taken:
+            self._target_read()
+            return
         self._fail(_("La ventana no aceptó el pegado: el emoji quedó en el portapapeles."))
 
     def _fail(self, message: str) -> None:

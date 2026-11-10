@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.0.1
+
+- Linux: con un programa que conserva el portapapeles (`wl-clip-persist`, incluido en Caelestia) el emoji se
+  pegaba, pero salía el aviso de que la ventana no lo aceptó y los siguientes solo quedaban copiados.
+
 ## 1.0.0
 
 **Windows**

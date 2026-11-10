@@ -37,3 +37,44 @@ def test_placement_stays_on_screen():
     pinned, _ = placement.position((300, 200), 18, "tray", True, {name: [5, 7]})
     geo = app.primaryScreen().geometry()
     assert (pinned.x(), pinned.y()) == (max(geo.x() + 5, screen.x() - 18), max(geo.y() + 7, screen.y() - 18))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Wayland only")
+def test_paste_served_by_clipboard_keeper():
+    """wl-clip-persist copies every new clipboard and owns it from then on: that's not a failed paste."""
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from emojify import config, insert
+
+    class Keeper:
+        available = True
+        sets: list[dict[str, bytes]] = []
+
+        def set(self, data, on_send=None, settle_ms=0, on_taken=None):
+            self.sets.append(data)
+            if on_taken is not None:
+                on_taken()
+            return True
+
+        def snapshot(self, done):
+            done({"text/plain": b"mine"})
+
+    app = QApplication.instance() or QApplication([])
+    dc = Keeper()
+    ins = insert.Inserter(config.Config(), clip=dc)
+    keys = []
+    ins.ydotool = SimpleNamespace(available=lambda: True, combo=lambda *codes: keys.append(codes))
+    results = []
+    loop = QEventLoop()
+    ins.finished.connect(lambda ok, msg: (results.append((ok, msg)), loop.quit()))
+    QTimer.singleShot(3000, loop.quit)
+    for text in ("a", "b", "c"):
+        ins.insert(text, "app", focused=True)
+    loop.exec()
+    assert app is not None
+    assert results == [(True, "")]
+    assert len(keys) == 2  # "a", then the queued "bc"
+    assert [d["text/plain"] for d in dc.sets] == [b"a", b"bc", b"mine"]

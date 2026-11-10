@@ -62,7 +62,7 @@ class DataControl(QObject):
         self._done: set[int] = set()  # finished callbacks
         self._globals: dict[str, tuple[int, int]] = {}
         self._offers: dict[int, list[str]] = {}  # server offers -> mime types
-        self._sources: dict[int, tuple[dict[str, bytes], Callable[[str], None] | None]] = {}
+        self._sources: dict[int, tuple[dict[str, bytes], Callable[[str], None] | None, Callable[[], None] | None]] = {}
         self.selection: int = 0  # current offer id (0 = empty)
         self.own_selection = False
         self._current: int | None = None  # our source that owns the clipboard
@@ -196,10 +196,13 @@ class DataControl(QObject):
                 mime, _pos = _read_string(body, 0)
                 fd = self._fds.pop(0)
                 self._serve(obj, mime, fd)
-            elif op == 1 and self._sources.pop(obj, None) is not None:  # cancelled (KWin may send it twice)
+            elif op == 1 and obj in self._sources:  # cancelled (KWin may send it twice)
+                _data, _on_send, on_taken = self._sources.pop(obj)
+                self._send(obj, SOURCE_DESTROY)
                 if self._current == obj:
                     self._current = None
-                self._send(obj, SOURCE_DESTROY)
+                    if on_taken is not None:
+                        on_taken()
 
     def _destroy_offer(self, oid: int) -> None:
         if self._offers.pop(oid, None) is not None:
@@ -215,8 +218,10 @@ class DataControl(QObject):
 
     # -- writing ------------------------------------------------------------------
 
-    def set(self, data: dict[str, bytes], on_send: Callable[[str], None] | None = None, settle_ms: int = 0) -> bool:
-        """Own the clipboard with `data`; `on_send(mime)` runs whenever an app reads it.
+    def set(self, data: dict[str, bytes], on_send: Callable[[str], None] | None = None, settle_ms: int = 0,
+            on_taken: Callable[[], None] | None = None) -> bool:
+        """Own the clipboard with `data`; `on_send(mime)` runs whenever an app reads it, and
+        `on_taken()` if another client replaces it (not when a later `set` of ours does).
 
         Clipboard managers (Klipper, KDE Connect) read a new clipboard right away. With
         `settle_ms`, wait until those reads stop for that long (25 ms at most), so the
@@ -228,7 +233,7 @@ class DataControl(QObject):
             self._send(self.manager, MANAGER_CREATE_SOURCE, struct.pack("<I", src))
             for mime in data:
                 self._send(src, SOURCE_OFFER, _string(mime))
-            self._sources[src] = (data, on_send)
+            self._sources[src] = (data, on_send, on_taken)
             self._current = src
             self._send(self.device, DEVICE_SET_SELECTION, struct.pack("<I", src))
             self.roundtrip()  # the target sees the new clipboard before our Ctrl+V arrives
@@ -244,7 +249,7 @@ class DataControl(QObject):
         except OSError as exc:
             log("data-control set failed:", exc)
             return False
-        self.own_selection = True
+        self.own_selection = self._current == src
         return True
 
     def clear(self) -> None:
@@ -255,7 +260,7 @@ class DataControl(QObject):
                 pass
 
     def _serve(self, src: int, mime: str, fd: int) -> None:
-        data, on_send = self._sources.get(src, ({}, None))
+        data, on_send, _on_taken = self._sources.get(src, ({}, None, None))
         payload = data.get(mime, b"")
         if on_send is not None:
             on_send(mime)
