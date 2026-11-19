@@ -66,7 +66,7 @@ def test_paste_served_by_clipboard_keeper():
     dc = Keeper()
     ins = insert.Inserter(config.Config(), clip=dc)
     keys = []
-    ins.ydotool = SimpleNamespace(available=lambda: True, combo=lambda *codes: keys.append(codes))
+    ins.keyboard = SimpleNamespace(available=lambda: True, combo=lambda *codes: keys.append(codes))
     results = []
     loop = QEventLoop()
     ins.finished.connect(lambda ok, msg: (results.append((ok, msg)), loop.quit()))
@@ -78,3 +78,12 @@ def test_paste_served_by_clipboard_keeper():
     assert results == [(True, "")]
     assert len(keys) == 2  # "a", then the queued "bc"
     assert [d["text/plain"] for d in dc.sets] == [b"a", b"bc", b"mine"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux only")
+def test_inputdev_ioctls():
+    from emojify import inputdev
+
+    assert inputdev.EVIOCGRAB == 0x40044590  # values from <linux/input.h>
+    assert inputdev._ioc(inputdev._READ, 0x06, 256) == 0x81004506  # EVIOCGNAME(256)
+    assert inputdev._bits(b"\x00\x05\x80") == {8, 10, 23}

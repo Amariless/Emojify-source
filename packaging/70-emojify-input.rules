@@ -1,0 +1,8 @@
+# Emojify: the user of the active local session ("uaccess") may create the virtual keyboard that
+# pastes the emoji (uinput) and read keyboards, mice and touchpads while the picker is open.
+# Same access as the "input" group, without having to log out and back in.
+# 70-: after 60-input-id.rules sets ID_INPUT_*, before 73-seat-late.rules applies uaccess.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"

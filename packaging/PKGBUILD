@@ -1,12 +1,11 @@
 # Maintainer: Amariless
 pkgname=emojify
-pkgver=1.0.1
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Selector de emojis para KDE Plasma que inserta el emoji directamente en la ventana activa"
 arch=('any')
 license=('LicenseRef-Emojify')
-depends=('python' 'pyside6' 'ydotool' 'libnotify' 'kconfig' 'kwindowsystem' 'dbus' 'noto-fonts-emoji' 'libxkbcommon')
-optdepends=('python-evdev: protege el teclado mientras se pega en modo «seguir abierta»')
+depends=('python' 'pyside6' 'libnotify' 'kconfig' 'kwindowsystem' 'dbus' 'noto-fonts-emoji' 'libxkbcommon')
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 checkdepends=('python-pytest')
 install=emojify.install

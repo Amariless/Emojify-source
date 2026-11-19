@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # Instalación de usuario de Emojify. Uso: ./install.sh
-# Funciona en Arch/CachyOS/Manjaro, Debian/Ubuntu/Kubuntu/KDE neon, Fedora y openSUSE con Plasma 6.
-# Solo pide sudo para instalar paquetes que falten o si /dev/uinput no es accesible.
+# Funciona en cualquier distro con Plasma 6 (x86_64). No instala paquetes: la release trae Python,
+# Qt y la fuente de emojis. Solo pide sudo si tu sesión todavía no puede usar el teclado (regla udev).
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
-APP_DIR="$DATA/emojify/app"
-VENV="$DATA/emojify/venv"
+APP="$DATA/emojify"
 BIN="$HOME/.local/bin/emojify"
-PY=python3
+RULE=/etc/udev/rules.d/70-emojify-input.rules
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
@@ -22,88 +21,47 @@ if command -v kwin_wayland >/dev/null; then
     kwin_major=$(kwin_wayland --version 2>/dev/null | grep -oE '[0-9]+' | head -1 || echo 0)
     [[ "${kwin_major:-0}" -ge 6 ]] || die "Emojify necesita Plasma 6 (KWin ${kwin_major:-?} detectado)."
 fi
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || die "Emojify necesita Python 3.11 o superior."
 
-# 1. Dependencias, con los nombres de paquete de cada distro
-if command -v pacman >/dev/null; then
-    PM=(sudo pacman -S --needed)
-    PKG_QT=pyside6 PKG_YDO=ydotool PKG_NOTIFY=libnotify PKG_KCONF=kconfig PKG_DBUS=dbus
-    PKG_FONT=noto-fonts-emoji PKG_EVDEV=python-evdev PKG_VENV=""
-elif command -v apt-get >/dev/null; then
-    PM=(sudo apt-get install -y)
-    PKG_QT="python3-pyside6.qtwidgets python3-pyside6.qtdbus python3-pyside6.qtsvg" PKG_YDO=ydotool
-    PKG_NOTIFY=libnotify-bin PKG_KCONF=libkf6config-bin PKG_DBUS=dbus-bin PKG_FONT=fonts-noto-color-emoji
-    PKG_EVDEV=python3-evdev PKG_VENV=python3-venv
-elif command -v dnf >/dev/null; then
-    PM=(sudo dnf install -y)
-    PKG_QT=python3-pyside6 PKG_YDO=ydotool PKG_NOTIFY=libnotify PKG_KCONF=kf6-kconfig PKG_DBUS=dbus-tools
-    PKG_FONT=google-noto-color-emoji-fonts PKG_EVDEV=python3-evdev PKG_VENV=""
-elif command -v zypper >/dev/null; then
-    PM=(sudo zypper install -y)
-    PKG_QT=python3-PySide6 PKG_YDO=ydotool PKG_NOTIFY=libnotify-tools PKG_KCONF=kf6-kconfig-imports
-    PKG_DBUS=dbus-1-tools PKG_FONT=google-noto-coloremoji-fonts PKG_EVDEV=python3-evdev PKG_VENV=""
-else
-    PM=()
-fi
-
-missing=()
-python3 -c 'import PySide6.QtDBus, PySide6.QtSvg' 2>/dev/null || missing+=($PKG_QT)
-command -v ydotoold >/dev/null || missing+=($PKG_YDO)
-command -v notify-send >/dev/null || missing+=($PKG_NOTIFY)
-command -v kwriteconfig6 >/dev/null || missing+=($PKG_KCONF)
-command -v dbus-send >/dev/null || missing+=($PKG_DBUS)
-[[ -n "$(fc-list 'Noto Color Emoji' 2>/dev/null)" ]] || missing+=($PKG_FONT)
-python3 -c 'import evdev' 2>/dev/null || missing+=($PKG_EVDEV)
-if ((${#missing[@]})); then
-    if ((${#PM[@]})); then
-        say "Instalando dependencias: ${missing[*]}"
-        "${PM[@]}" "${missing[@]}" || warn "Algunos paquetes no se pudieron instalar; sigo con lo que haya."
+# 1. Acceso al teclado: crear el teclado virtual con el que se pega (/dev/uinput) y leer el teclado
+#    mientras el selector está abierto. Con el grupo «input» ya lo hay; si no, una regla udev.
+in_input_group() { id -nG | tr ' ' '\n' | grep -qx input; }
+if ! { [[ -w /dev/uinput ]] && in_input_group; } && ! cmp -s "$SRC/packaging/70-emojify-input.rules" "$RULE"; then
+    say "Dando a tu sesión acceso al teclado (regla udev con «uaccess»; pide tu contraseña una vez)"
+    if sudo install -Dm644 "$SRC/packaging/70-emojify-input.rules" "$RULE"; then
+        sudo rm -f /etc/udev/rules.d/60-emojify-uinput.rules  # older name
+        echo uinput | sudo tee /etc/modules-load.d/emojify-uinput.conf >/dev/null
+        sudo modprobe uinput || true
+        sudo udevadm control --reload
+        sudo udevadm trigger --subsystem-match=input --subsystem-match=misc
+        sudo udevadm settle || true
     else
-        warn "Distro desconocida: instala a mano PySide6, ydotool (≥ 1.0), libnotify, kwriteconfig6, dbus-send, Noto Color Emoji y python-evdev."
+        warn "Sin la regla, Emojify solo copia los emojis al portapapeles. Vuelve a ejecutar ./install.sh cuando puedas."
     fi
 fi
 
-# PySide6 sin paquete en la distro: entorno virtual con pip (sin integración de tema de KDE ni blur).
-if ! python3 -c 'import PySide6.QtDBus, PySide6.QtSvg' 2>/dev/null; then
-    say "PySide6 no está disponible como paquete: lo instalo con pip en $VENV"
-    [[ -n "$PKG_VENV" ]] && "${PM[@]}" $PKG_VENV || true
-    python3 -m venv --system-site-packages "$VENV"
-    "$VENV/bin/pip" install --upgrade PySide6 evdev
-    PY="$VENV/bin/python"
-fi
-command -v ydotoold >/dev/null || die "Falta ydotool (≥ 1.0)."
-"$PY" -c 'import evdev' 2>/dev/null || warn "Sin python-evdev: en modo «seguir abierta», una tecla pulsada mientras se pega podría llegar al chat."
-
-# 2. Acceso a /dev/uinput para ydotoold (teclado virtual con el que se pega)
-if [[ ! -w /dev/uinput ]]; then
-    say "Dando acceso a /dev/uinput a tu sesión (regla udev con 'uaccess')"
-    sudo install -Dm644 "$SRC/packaging/60-emojify-uinput.rules" /etc/udev/rules.d/60-emojify-uinput.rules
-    echo uinput | sudo tee /etc/modules-load.d/emojify-uinput.conf >/dev/null
-    sudo modprobe uinput
-    sudo udevadm control --reload
-    sudo udevadm trigger --name-match=uinput
-fi
-id -nG | tr ' ' '\n' | grep -qx input || warn "Tu usuario no está en el grupo «input»: no se podrá proteger el teclado durante el pegado (sudo usermod -aG input $USER y reinicia sesión)."
-
-# 3. Programa: el código fuente si es un checkout, o el bytecode de la release para esta versión de Python
-if [[ -d "$SRC/emojify" ]]; then
-    APP_SRC="$SRC/emojify"
+# 2. Programa: el código para el Python del sistema (cada versión compatible) y la versión autónoma.
+#    El lanzador elige al arrancar: el sistema si tiene PySide6, si no la autónoma.
+say "Copiando la app a $APP"
+systemctl --user stop emojify.service 2>/dev/null || true
+"$BIN" --quit 2>/dev/null || true
+rm -rf "$APP/app" "$APP/bundle" "$APP/venv"
+mkdir -p "$APP/app"
+if [[ -d "$SRC/emojify" ]]; then  # checkout del código
+    mkdir -p "$APP/app/src"
+    cp -r "$SRC/emojify" "$APP/app/src/"
+    find "$APP/app" -name __pycache__ -prune -exec rm -rf {} +
 else
-    PYV=$("$PY" -c 'import sys; print(f"py{sys.version_info[0]}{sys.version_info[1]}")')
-    APP_SRC="$SRC/build/$PYV/emojify"
-    [[ -d "$APP_SRC" ]] || die "Esta versión de Emojify no incluye Python ${PYV#py} (disponibles: $(ls "$SRC/build" | tr '\n' ' '))."
+    cp -r "$SRC"/build/py3* "$APP/app/"
+    [[ -d "$SRC/bundle" ]] && cp -a "$SRC/bundle" "$APP/bundle"
 fi
-say "Copiando la app a $APP_DIR"
-rm -rf "$APP_DIR"
-mkdir -p "$APP_DIR"
-cp -r "$APP_SRC" "$APP_DIR/"
-find "$APP_DIR" -name __pycache__ -prune -exec rm -rf {} +
+if [[ -d "$SRC/fonts" ]]; then
+    mkdir -p "$APP/fonts"
+    cp "$SRC"/fonts/*.ttf "$APP/fonts/"
+fi
 mkdir -p "$(dirname "$BIN")"
-cat > "$BIN" <<EOF
-#!/bin/sh
-PYTHONPATH="$APP_DIR\${PYTHONPATH:+:\$PYTHONPATH}" exec "$PY" -m emojify "\$@"
-EOF
+sed "s|@ROOT@|$APP|g" "$SRC/packaging/emojify-launcher.sh" > "$BIN"
 chmod +x "$BIN"
+"$BIN" --version >/dev/null 2>&1 || die "Emojify no arranca: ni Python con PySide6 ni la versión autónoma funcionan."
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "~/.local/bin no está en tu PATH; usa $BIN o añádelo.";; esac
 
 subst() { sed "s|@EXEC@|$BIN|g" "$1"; }
@@ -112,26 +70,22 @@ subst "$SRC/packaging/emojify.desktop" > "$DATA/applications/emojify.desktop"
 subst "$SRC/packaging/org.emojify.Emojify.service" > "$DATA/dbus-1/services/org.emojify.Emojify.service"
 subst "$SRC/packaging/emojify.service" > "$CONF/systemd/user/emojify.service"
 rm -f "$DATA/icons/hicolor/scalable/apps/emojify.svg" "$DATA"/icons/hicolor/*/apps/emojify.png  # older icon names
-QT_QPA_PLATFORM=offscreen "$PY" "$SRC/packaging/make_icons.py" "$APP_SRC/resources/emojify.png" "$DATA/icons/hicolor"
+if [[ -d "$SRC/icons/hicolor" ]]; then
+    cp -r "$SRC/icons/hicolor" "$DATA/icons/"
+else
+    QT_QPA_PLATFORM=offscreen python3 "$SRC/packaging/make_icons.py" "$SRC/emojify/resources/emojify.png" "$DATA/icons/hicolor" \
+        || warn "No se pudieron generar los iconos."
+fi
 touch "$DATA/icons/hicolor"
 update-desktop-database "$DATA/applications" 2>/dev/null || true
 kbuildsycoca6 >/dev/null 2>&1 || true
 
-# 4. Servicios. Arch trae ydotool.service de usuario; otras distros no (o lo traen como servicio del
-#    sistema con root): en ese caso se usa uno propio.
-say "Activando ydotoold y Emojify como servicios de usuario"
+# 3. Servicio. Las versiones anteriores pegaban con ydotoold; ya no hace falta el servicio propio.
+systemctl --user disable --now emojify-ydotoold.service 2>/dev/null || true
+rm -f "$CONF/systemd/user/emojify-ydotoold.service"
 systemctl --user daemon-reload
-if systemctl --user cat ydotool.service >/dev/null 2>&1; then
-    systemctl --user enable --now ydotool.service
-else
-    sed "s|@YDOTOOLD@|$(command -v ydotoold)|g" "$SRC/packaging/emojify-ydotoold.service" > "$CONF/systemd/user/emojify-ydotoold.service"
-    systemctl --user daemon-reload
-    systemctl --user enable --now emojify-ydotoold.service
-fi
-systemctl --user stop emojify.service 2>/dev/null || true
-"$BIN" --quit 2>/dev/null || true
 
-# 5. KDE: script de KWin, regla de foco, atajo y conflicto con el selector de Plasma
+# 4. KDE: script de KWin, regla de foco, atajo y conflicto con el selector de Plasma
 #    (antes de arrancar el servicio, que si no también lo instalaría a la vez)
 say "Configurando KDE"
 "$BIN" --setup || warn "El script de KWin no se cargó; revisa Ajustes del sistema → Gestión de ventanas → Scripts de KWin"

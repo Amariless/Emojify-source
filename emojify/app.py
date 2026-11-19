@@ -27,12 +27,15 @@ UPDATE_INTERVAL_DAYS = 1  # check the Emojibase/CLDR versions once a day
 
 
 def exec_path() -> str:
-    if getattr(sys, "frozen", False):  # Windows build (PyInstaller)
+    if WINDOWS and getattr(sys, "frozen", False):  # PyInstaller build
         return f'"{sys.executable}"'
     if WINDOWS:
         pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
         return f'"{pythonw if os.path.exists(pythonw) else sys.executable}" -m emojify'
-    return shutil.which("emojify") or f"{sys.executable} -m emojify"
+    launcher = shutil.which("emojify") or os.path.expanduser("~/.local/bin/emojify")
+    if os.access(launcher, os.X_OK):
+        return launcher  # picks the system's Python or the self-contained build at each start
+    return sys.executable if getattr(sys, "frozen", False) else f"{sys.executable} -m emojify"
 
 
 def app_icon() -> QIcon:
@@ -176,7 +179,7 @@ class EmojifyApp(QObject):
     # -- desktop integration ----------------------------------------------------
 
     def setup_desktop(self) -> None:
-        """Idempotent: KWin helper, shortcut, position mode, ydotoold."""
+        """Idempotent: KWin helper, shortcut, position mode, virtual keyboard."""
         first_run = not self.st.shortcut_conflict_resolved
         if WINDOWS:
             if first_run:
@@ -198,9 +201,9 @@ class EmojifyApp(QObject):
         if not running:
             desk.notify(_("Emojify: no se pudo cargar el script de KWin"),
                        _("El atajo global no funcionará. Revisa Ajustes del sistema → Scripts de KWin."))
-        if self.cfg.insertion.method == "paste" and not self.inserter.ydotool.available():
-            desk.start_ydotool_service()
-            QTimer.singleShot(1500, self._check_ydotool)
+        if self.cfg.insertion.method == "paste" and not self.inserter.keyboard.available():
+            desk.start_ydotool_service()  # older installs: ydotoold can still paste for us
+            QTimer.singleShot(1500, self._check_keyboard)
 
     def diagnostics(self) -> list[tuple[str, bool, str]]:
         """(what, works, how to fix it) for the settings window."""
@@ -208,26 +211,22 @@ class EmojifyApp(QObject):
             return [(_("Atajo y captura del teclado"), self.capture.available,
                      _("Reinicia Emojify; si sigue fallando, otro programa bloquea los hooks de teclado."))]
         from . import kde
-        from .keygrab import evdev
 
-        if evdev is None:
-            capture_fix = _("Instala python-evdev.")
-        else:
-            capture_fix = _("Añade tu usuario al grupo input y vuelve a iniciar sesión:") + " sudo usermod -aG input $USER"
+        reinstall = _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado.")
         return [
-            (_("Pegado (ydotoold)"), self.inserter.ydotool.available(),
-             _("Ejecuta:") + " systemctl --user enable --now ydotool"),
-            (_("Captura del teclado"), self.capture.available, capture_fix),
+            (_("Pegado (teclado virtual)"), self.inserter.keyboard.available(), reinstall),
+            (_("Captura del teclado"), self.capture.available, reinstall),
             (_("Portapapeles sin foco (data-control)"), bool(self.dc and self.dc.available),
              _("Necesita Plasma 6 en Wayland.")),
             (_("Script de KWin (atajo y posición)"), kde.kwin_script_loaded(),
              _("Ejecuta:") + " emojify --setup"),
         ]
 
-    def _check_ydotool(self) -> None:
-        if not self.inserter.ydotool.available():
-            desk.notify(_("Emojify: ydotoold no está corriendo"),
-                       _("Los emojis se copiarán al portapapeles. Ejecuta:") + " systemctl --user enable --now ydotool")
+    def _check_keyboard(self) -> None:
+        if not self.inserter.keyboard.available():
+            desk.notify(_("Emojify no puede simular el teclado"),
+                       _("Los emojis se copiarán al portapapeles.") + " "
+                       + _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado."))
 
     # -- picker flow ------------------------------------------------------------
 

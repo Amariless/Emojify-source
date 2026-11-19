@@ -200,11 +200,19 @@ def set_shortcut(sequence: str) -> list[str]:
 # --- notifications / autostart ------------------------------------------------
 
 def notify(summary: str, body: str = "", icon: str = ICON_NAME, timeout_ms: int = 4000) -> None:
-    try:
-        subprocess.Popen(["notify-send", "-a", "Emojify", "-i", icon, "-t", str(timeout_ms), summary, body],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
-        pass
+    # busctl comes with systemd, unlike notify-send (libnotify).
+    commands = (
+        ["busctl", "--user", "call", "--", "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+         "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", "Emojify", "0", icon, summary, body, "0", "0",
+         str(timeout_ms)],
+        ["notify-send", "-a", "Emojify", "-i", icon, "-t", str(timeout_ms), "--", summary, body],
+    )
+    for cmd in commands:
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            continue
 
 
 def _systemd_unit_exists() -> bool:

@@ -1,3 +1,0 @@
-# Emojify: let the logged-in user's ydotoold create the virtual keyboard used to paste.
-# "uaccess" grants access only to the user of the active local session.
-KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

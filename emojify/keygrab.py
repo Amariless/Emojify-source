@@ -4,12 +4,12 @@ The picker works like an on-screen keyboard: it never takes the focus from the c
 it is open the physical keyboards are grabbed (EVIOCGRAB), so no key can reach the chat (a
 fast second Enter can't send the message); the keys are translated with the user's layout
 (xkbcommon, including dead keys) and posted to the search field as Qt events. The emoji
-is pasted with ydotool's virtual keyboard, which is never grabbed.
+is pasted with our own virtual keyboard (or ydotool's), which is never grabbed.
 
 Pointer devices are only read (not grabbed) to notice a click outside our windows: that
 means the user wants to type in the chat, so the keyboard is handed back.
 
-Optional: needs python-evdev and read access to /dev/input (group `input`).
+Needs read access to /dev/input (group `input`).
 """
 
 from __future__ import annotations
@@ -27,14 +27,8 @@ from PySide6.QtDBus import QDBusConnection, QDBusMessage
 from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QApplication, QWidget
 
+from . import inputdev as ev_
 from .debug import log
-
-try:
-    import evdev
-    from evdev import ecodes
-except ImportError:  # pragma: no cover - optional dependency
-    evdev = None
-    ecodes = None
 
 WATCHDOG_S = 3.0  # the event loop froze this long while grabbed: give the keyboard back
 TAP_MAX_S = 0.3  # touchpad touch shorter than this, without moving, is a tap (click)
@@ -182,10 +176,8 @@ class Xkb:
 class _Touch:
     """Tap detection on one touchpad (libinput turns taps into clicks, the kernel doesn't)."""
 
-    def __init__(self, dev) -> None:
-        caps = dict(dev.capabilities(absinfo=True)).get(ecodes.EV_ABS, [])
-        ranges = {code: info.max - info.min for code, info in caps}
-        self.span = max(1, ranges.get(ecodes.ABS_X, 1000), ranges.get(ecodes.ABS_Y, 1000))
+    def __init__(self, dev: ev_.InputDevice) -> None:
+        self.span = max(1, dev.abs_span(ev_.ABS_X) or 1000, dev.abs_span(ev_.ABS_Y) or 1000)
         self.start = 0.0
         self.origin: list[int | None] = [None, None]
         self.pos: list[int | None] = [None, None]
@@ -193,12 +185,12 @@ class _Touch:
 
     def event(self, ev) -> bool:
         """True when a tap just ended."""
-        if ev.type == ecodes.EV_ABS and ev.code in (ecodes.ABS_X, ecodes.ABS_Y):
-            i = 0 if ev.code == ecodes.ABS_X else 1
+        if ev.type == ev_.EV_ABS and ev.code in (ev_.ABS_X, ev_.ABS_Y):
+            i = 0 if ev.code == ev_.ABS_X else 1
             if self.origin[i] is None:
                 self.origin[i] = ev.value
             self.moved = max(self.moved, abs(ev.value - self.origin[i]))
-        elif ev.type == ecodes.EV_KEY and ev.code == ecodes.BTN_TOUCH:
+        elif ev.type == ev_.EV_KEY and ev.code == ev_.BTN_TOUCH:
             if ev.value == 1:
                 self.start, self.origin, self.moved = time.monotonic(), [None, None], 0
             elif ev.value == 0:
@@ -234,14 +226,13 @@ class KeyCapture(QObject):
         self._beat = time.monotonic()
         self._heartbeat = QTimer(self, interval=250, timeout=self._tick)
         self._outside_check = QTimer(self, singleShot=True, interval=40, timeout=self._check_outside)
-        if evdev is not None:
-            try:
-                self._xkb = Xkb()
-                self._xkb.reset()
-                self._scan()
-                self.available = bool(self._keyboards)
-            except (OSError, AttributeError) as exc:
-                log("keyboard capture unavailable:", exc)
+        try:
+            self._xkb = Xkb()
+            self._xkb.reset()
+            self._scan()
+            self.available = bool(self._keyboards)
+        except (OSError, AttributeError) as exc:
+            log("keyboard capture unavailable:", exc)
         log("keyboard capture", "available" if self.available else "unavailable", [d.name for d in self._keyboards])
         if self.available:
             threading.Thread(target=self._watchdog, daemon=True).start()
@@ -256,22 +247,20 @@ class KeyCapture(QObject):
         for d in self._keyboards + self._pointers:
             d.close()
         self._keyboards, self._pointers, self._touch = [], [], {}
-        for path in evdev.list_devices():
+        for path in ev_.list_devices():
             try:
-                dev = evdev.InputDevice(path)
+                dev = ev_.InputDevice(path)
+                keys, props = dev.keys(), dev.props()
             except OSError:
                 continue
-            caps = dev.capabilities()
-            keys = caps.get(ecodes.EV_KEY, [])
-            props = dev.input_props()
-            if "ydotool" in dev.name.lower():
+            if "ydotool" in dev.name.lower() or dev.name == ev_.VIRTUAL_KEYBOARD:
                 dev.close()  # our own virtual keyboard must keep working while we hold the real ones
                 continue
-            elif ecodes.KEY_ENTER in keys and ecodes.KEY_A in keys:
+            elif ev_.KEY_ENTER in keys and ev_.KEY_A in keys:
                 self._keyboards.append(dev)
-            elif ecodes.INPUT_PROP_DIRECT not in props and (ecodes.BTN_LEFT in keys or ecodes.BTN_TOUCH in keys):
+            elif ev_.INPUT_PROP_DIRECT not in props and (ev_.BTN_LEFT in keys or ev_.BTN_TOUCH in keys):
                 self._pointers.append(dev)
-                if ecodes.BTN_TOUCH in keys:
+                if ev_.BTN_TOUCH in keys:
                     self._touch[dev.fd] = _Touch(dev)
             else:
                 dev.close()
@@ -290,7 +279,7 @@ class KeyCapture(QObject):
 
     def _keys_down(self) -> bool:
         try:
-            return any(d.active_keys() for d in self._keyboards)
+            return any(d.pressed() for d in self._keyboards)
         except OSError:
             self._scan()
             return False
@@ -378,7 +367,7 @@ class KeyCapture(QObject):
             group = current_layout()
         except Exception:
             group = 0
-        self._xkb.reset(group, caps=ecodes.LED_CAPSL in leds, num=ecodes.LED_NUML in leds)
+        self._xkb.reset(group, caps=ev_.LED_CAPSL in leds, num=ev_.LED_NUML in leds)
         delay = _kconfig("kcminputrc", "Keyboard", "RepeatDelay")
         rate = _kconfig("kcminputrc", "Keyboard", "RepeatRate")
         self._repeat_delay = int(delay) if delay.isdigit() else 600
@@ -392,14 +381,14 @@ class KeyCapture(QObject):
 
     def _read(self, dev) -> None:
         try:
-            events = list(dev.read())
-        except (OSError, BlockingIOError):
+            events = dev.read()
+        except OSError:
             return
         if dev in self._pointers:
             self._pointer_events(dev, events)
             return
         for ev in events:
-            if ev.type != ecodes.EV_KEY or ev.value == 2:  # kernel autorepeat: we repeat with Plasma's rate
+            if ev.type != ev_.EV_KEY or ev.value == 2:  # kernel autorepeat: we repeat with Plasma's rate
                 continue
             if not self._grabbed:
                 if self._wanted and not self._keys_down():
@@ -466,8 +455,7 @@ class KeyCapture(QObject):
             return
         touch = self._touch.get(dev.fd)
         for ev in events:
-            clicked = ev.type == ecodes.EV_KEY and ev.value == 1 and ev.code in (
-                ecodes.BTN_LEFT, ecodes.BTN_RIGHT, ecodes.BTN_MIDDLE)
+            clicked = ev.type == ev_.EV_KEY and ev.value == 1 and ev.code in (ev_.BTN_LEFT, ev_.BTN_RIGHT, ev_.BTN_MIDDLE)
             if touch is not None and touch.event(ev):
                 clicked = True
             if clicked:

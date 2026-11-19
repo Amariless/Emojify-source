@@ -37,7 +37,7 @@ ajustes de Emojify.
 Qué hace:
 
 1. Instala lo que falte con el gestor de tu distro (`pacman`, `apt`, `dnf` o `zypper`; pide sudo solo si
-   hace falta): PySide6, ydotool, libnotify, kwriteconfig6, Noto Color Emoji y python-evdev. Si tu distro
+   hace falta): PySide6, ydotool, libnotify, kwriteconfig6 y Noto Color Emoji. Si tu distro
    no empaqueta PySide6, lo instala con pip en un entorno virtual. En ese caso funciona igual, pero sin el
    tema de KDE ni el desenfoque.
 2. Si tu usuario no puede escribir en `/dev/uinput`, crea `/etc/udev/rules.d/60-emojify-uinput.rules`
@@ -137,7 +137,7 @@ Chromium/Electron sin flags. Emojify usa el portapapeles de forma transparente:
    emoji aparece en unos 5 ms.
 5. Al terminar, **restaura lo que tenías copiado**. Si eliges varios mientras se pega uno, se pegan juntos.
 
-Sin el grupo `input` o sin python-evdev, Emojify vuelve al modo anterior: toma el foco y se lo devuelve al
+Sin el grupo `input`, Emojify vuelve al modo anterior: toma el foco y se lo devuelve al
 chat para pegar. Ese modo también funciona, pero es algo más lento y un Enter muy rápido podría llegar al chat.
 
 Si algo falla (ydotoold caído, o la ventana destino no aceptó el pegado), el emoji queda en el portapapeles
@@ -228,8 +228,8 @@ heredan del idioma padre (`es-419` → `es`).
 | macOS | No |
 
 Requisitos: Python ≥ 3.11, PySide6 ≥ 6.5, ydotool ≥ 1.0 (la versión 0.1.x de Debian 12 no sirve),
-`kwriteconfig6`, `dbus-send` y una fuente de emojis a color. Recomendado: `python-evdev` y estar en el
-grupo `input` (para que el chat no pierda el foco). Windows: nada, el instalador lo trae todo.
+`kwriteconfig6`, `dbus-send` y una fuente de emojis a color. Recomendado: estar en el grupo `input`
+(para que el chat no pierda el foco). Windows: nada, el instalador lo trae todo.
 
 ## Solución de problemas
 

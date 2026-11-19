@@ -20,6 +20,71 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
 
+  linux:
+    # The oldest supported runner: the self-contained build needs this glibc or newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # Bytecode for each system Python; the last one also runs PyInstaller.
+          python-version: |
+            3.11
+            3.13
+            3.14
+            3.12
+      - name: Dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 dbus
+          python -m pip install pyinstaller PySide6-Essentials pytest
+      - name: Noto Color Emoji (OFL), installed next to the app
+        run: |
+          mkdir -p fonts
+          curl -fsSL -o fonts/NotoColorEmoji.ttf \
+            https://raw.githubusercontent.com/googlefonts/noto-emoji/v2026-09-24-unicode18_0/2D/fonts/NotoColorEmoji.ttf
+      - name: Unit tests
+        run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: PyInstaller
+        run: >
+          pyinstaller --noconfirm --clean --name emojify --paths . --strip
+          --distpath build/bundle --workpath build/pyinstaller
+          --add-data "emojify/resources:emojify/resources"
+          --add-data "emojify/locales:emojify/locales"
+          --add-data "emojify/kwin:emojify/kwin"
+          --hidden-import emojify.app --hidden-import emojify.cli --hidden-import emojify.kde
+          --hidden-import emojify.keygrab --hidden-import emojify.wlclip --hidden-import emojify.insert
+          --hidden-import emojify.inputdev --hidden-import emojify.ui.settings
+          --hidden-import PySide6.QtDBus --hidden-import PySide6.QtSvg
+          --exclude-module emojify.winhook --exclude-module emojify.win --exclude-module emojify.ipc
+          --exclude-module tkinter
+          --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQuickWidgets
+          --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtPdf --exclude-module PySide6.QtWebEngineCore
+          packaging/launch.py
+      - name: Bundle contents
+        run: |
+          du -sh build/bundle/emojify
+          find build/bundle/emojify -path '*plugins*' -name '*.so' | sed 's|.*/plugins/||' | sort
+          find build/bundle/emojify -path '*plugins/platforms/libqwayland*' | grep -q . || { echo "no Wayland plugin"; exit 1; }
+          objdump -T build/bundle/emojify/emojify build/bundle/emojify/_internal/*.so* 2>/dev/null \
+            | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
+      - name: Smoke test (no session, offscreen)
+        run: |
+          build/bundle/emojify/emojify --version
+          dbus-run-session -- sh -c 'EMOJIFY_DEBUG=1 QT_QPA_PLATFORM=offscreen timeout 15 build/bundle/emojify/emojify --daemon > smoke.log 2>&1; true'
+          cat smoke.log | tail -20
+          grep -q " ready " smoke.log
+      - name: Release tarball
+        run: BUNDLE=build/bundle/emojify FONT=fonts/NotoColorEmoji.ttf bash tools/build_release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emojify-linux
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+
   windows:
     runs-on: windows-latest
     steps:
@@ -57,7 +122,7 @@ jobs:
           --exclude-module emojify.insert --exclude-module tkinter
           --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQuickWidgets
           --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtPdf --exclude-module PySide6.QtWebEngineCore
-          packaging/windows/launch.py
+          packaging/launch.py
       - name: End-to-end (built app)
         run: python tools/win_e2e.py e2e-exe dist/Emojify/Emojify.exe
       - name: Installer

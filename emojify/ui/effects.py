@@ -17,8 +17,8 @@ class _KWindowEffects:
         self._enable = None
         from PySide6.QtCore import QLibraryInfo
 
-        if "site-packages" in QLibraryInfo.path(QLibraryInfo.LibraryPath.LibrariesPath):
-            return  # PySide6 from pip bundles its own Qt: KF6 libraries would load a second Qt
+        if not QLibraryInfo.path(QLibraryInfo.LibraryPath.LibrariesPath).startswith("/usr/"):
+            return  # our own Qt (self-contained build, pip): KF6 libraries would load the system's as well
         try:
             lib = ctypes.CDLL("libKF6WindowSystem.so.6")
             self._available = lib._ZN14KWindowEffects17isEffectAvailableENS_6EffectE

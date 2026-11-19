@@ -5,7 +5,8 @@ KDE Wayland has no API to type arbitrary Unicode into another app, so we:
    out of the history), through data-control, which works without the focus,
 2. if the picker had the focus, give it back to the chat (normally it never takes it:
    see keygrab.py),
-3. send Ctrl+V (Ctrl+Shift+V in terminals) through ydotoold's uinput device,
+3. send Ctrl+V (Ctrl+Shift+V in terminals) through our own uinput keyboard (or ydotoold's,
+   if /dev/uinput is closed to us),
 4. once the target has actually read the clipboard, restore the previous
    clipboard content (or keep the emoji, if configured).
 Emojis chosen while a paste is in flight are pasted together right after it.
@@ -15,6 +16,7 @@ Without data-control, Qt's clipboard is used (it needs the picker to have the fo
 
 from __future__ import annotations
 
+import fcntl
 import os
 import socket
 import struct
@@ -27,6 +29,7 @@ from PySide6.QtGui import QGuiApplication
 from .config import Config
 from .debug import log
 from .i18n import _
+from .inputdev import VIRTUAL_KEYBOARD
 from .paths import runtime_dir
 from .wlclip import DataControl
 
@@ -84,6 +87,64 @@ class Ydotool:
         except OSError:
             self._sock = None
             raise
+
+
+def _uinput_ioc(direction: int, nr: int, size: int) -> int:
+    return (direction << 30) | (size << 16) | (ord("U") << 8) | nr
+
+
+UI_SET_EVBIT, UI_SET_KEYBIT = _uinput_ioc(1, 100, 4), _uinput_ioc(1, 101, 4)
+UI_DEV_SETUP, UI_DEV_CREATE = _uinput_ioc(1, 3, 92), _uinput_ioc(0, 1, 0)
+BUS_VIRTUAL = 0x06
+
+
+class Keyboard:
+    """Our own virtual keyboard (uinput), created once and kept, so a new device never has to
+    be noticed by the compositor right before a paste. Falls back to ydotoold's socket."""
+
+    def __init__(self) -> None:
+        self._fd: int | None = None
+        self.ydotool = Ydotool()
+        self._open()
+
+    def _open(self) -> bool:
+        if self._fd is not None:
+            return True
+        try:
+            fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError as exc:
+            log("uinput unavailable:", exc)
+            return False
+        try:
+            fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
+            for code in range(1, 249):  # a full keyboard, so libinput and KWin treat it as one
+                fcntl.ioctl(fd, UI_SET_KEYBIT, code)
+            setup = struct.pack("HHHH80sI", BUS_VIRTUAL, 0x454D, 0x4A59, 1, VIRTUAL_KEYBOARD.encode(), 0)
+            fcntl.ioctl(fd, UI_DEV_SETUP, setup)
+            fcntl.ioctl(fd, UI_DEV_CREATE)
+        except OSError as exc:
+            log("uinput setup failed:", exc)
+            os.close(fd)
+            return False
+        self._fd = fd
+        log("virtual keyboard created")
+        return True
+
+    @property
+    def own(self) -> bool:
+        return self._fd is not None
+
+    def available(self) -> bool:
+        return self._open() or self.ydotool.available()
+
+    def combo(self, *codes: int) -> None:
+        """Press the keys in order and release them in reverse. Raises OSError."""
+        if not self._open():
+            self.ydotool.combo(*codes)
+            return
+        events = [(code, 1) for code in codes] + [(code, 0) for code in reversed(codes)]
+        os.write(self._fd, b"".join(_EVENT.pack(0, 0, EV_KEY, code, value) + _EVENT.pack(0, 0, EV_SYN, 0, 0)
+                                    for code, value in events))
 
 
 class _EmojiMime(QMimeData):
@@ -157,7 +218,7 @@ class Inserter(QObject):
         self.cfg = cfg
         self.picker_active = picker_active
         self.dc = clip if clip is not None and clip.available else None
-        self.ydotool = Ydotool()
+        self.keyboard = Keyboard()
         self._state = self.IDLE
         self._text = ""
         self._queue: list[str] = []
@@ -241,9 +302,9 @@ class Inserter(QObject):
             log("queued", text)
             self._queue.append(text)
             return
-        if not self.ydotool.available():
+        if not self.keyboard.available():
             self.set_plain(text)
-            self.finished.emit(False, _("ydotoold no está disponible: el emoji quedó en el portapapeles."))
+            self.finished.emit(False, _("No se puede simular el teclado: el emoji quedó en el portapapeles."))
             return
         log("insert", text, "target", target_class, "focused" if focused else "after focus change")
         self._restore_timer.stop()  # still holding the user's original clipboard from the last batch
@@ -291,7 +352,7 @@ class Inserter(QObject):
             return
         try:
             keys = (KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V) if self._terminal else (KEY_LEFTCTRL, KEY_V)
-            self.ydotool.combo(*keys)
+            self.keyboard.combo(*keys)
         except OSError as exc:
             self._fail(_("No se pudo simular el pegado ({error}).").format(error=exc.strerror or exc))
             return

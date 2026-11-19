@@ -1,5 +1,18 @@
 # Cambios
 
+## 1.1.0
+
+**Linux: funciona sin depender de lo que tengas instalado**
+- La release trae su propio Python, Qt y la fuente Noto Color Emoji. Si tu sistema tiene Python y
+  PySide6, Emojify los usa (así conserva el desenfoque de KWin); si faltan, se borran o cambian de
+  versión, usa los suyos sin que tengas que hacer nada.
+- Ya no necesita python-evdev: lee el teclado directamente. Al desinstalar otro programa que lo había
+  traído, el selector volvía al modo antiguo y un Enter rápido podía enviar el mensaje.
+- Ya no necesita ydotool: pega con su propio teclado virtual.
+- Las notificaciones ya no necesitan libnotify.
+- El instalador no instala paquetes. Solo pide tu contraseña una vez si tu sesión no tiene acceso al
+  teclado, y ya no hace falta estar en el grupo `input` ni cerrar sesión.
+
 ## 1.0.1
 
 - Linux: con un programa que conserva el portapapeles (`wl-clip-persist`, incluido en Caelestia) el emoji se

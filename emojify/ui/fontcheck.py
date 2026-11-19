@@ -6,6 +6,7 @@ import hashlib
 from functools import lru_cache
 import json
 from pathlib import Path
+import sys
 
 from PySide6.QtGui import QFont, QFontDatabase, QRawFont, QTextLayout
 
@@ -15,13 +16,24 @@ from ..emojidata import EmojiDB
 EMOJI_FAMILY = "Noto Color Emoji"
 
 
-@lru_cache(maxsize=1)
-def emoji_family() -> str:
-    # Windows build: Twemoji ships with the app (Segoe UI Emoji has no flags and lags behind Unicode).
-    for font in sorted((Path(__file__).parent.parent / "resources" / "fonts").glob("*.ttf")):
+def _bundled_family() -> str | None:
+    # Windows: inside the app. Linux: install.sh copies it next to the data, for both builds.
+    dirs = (Path(__file__).parent.parent / "resources" / "fonts", paths.DATA_DIR / "fonts")
+    for font in sorted(f for d in dirs for f in d.glob("*.ttf")):
         loaded = QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(font)))
         if loaded:
             return loaded[0]
+    return None
+
+
+@lru_cache(maxsize=1)
+def emoji_family() -> str:
+    # Releases ship a font: Twemoji on Windows (Segoe UI Emoji has no flags and lags behind
+    # Unicode), Noto Color Emoji on Linux, used only if the system doesn't have it.
+    if sys.platform == "win32" or EMOJI_FAMILY not in QFontDatabase.families():
+        bundled = _bundled_family()
+        if bundled:
+            return bundled
     families = QFontDatabase.families()
     if EMOJI_FAMILY in families:
         return EMOJI_FAMILY

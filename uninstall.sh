@@ -13,11 +13,11 @@ systemctl --user disable --now emojify-ydotoold.service 2>/dev/null || true
 rm -f "$CONF/systemd/user/emojify.service" "$CONF/systemd/user/emojify-ydotoold.service" "$DATA/dbus-1/services/org.emojify.Emojify.service" \
       "$DATA/applications/emojify.desktop" "$DATA"/icons/hicolor/*/apps/emojify-app.png \
       "$CONF/autostart/emojify.desktop" "$BIN"
-rm -rf "$DATA/emojify/app" "$DATA/emojify/venv"
+rm -rf "$DATA/emojify/app" "$DATA/emojify/bundle" "$DATA/emojify/fonts" "$DATA/emojify/venv"
 systemctl --user daemon-reload
 
 if [[ "${1:-}" == "--purge" ]]; then
     rm -rf "$DATA/emojify" "$CONF/emojify" "${XDG_CACHE_HOME:-$HOME/.cache}/emojify"
 fi
-echo "Emojify desinstalado. ydotool y la regla udev (si se creó) se dejan como están:"
-echo "  sudo rm /etc/udev/rules.d/60-emojify-uinput.rules /etc/modules-load.d/emojify-uinput.conf"
+echo "Emojify desinstalado. La regla udev (si se creó) se deja como está; para quitarla:"
+echo "  sudo rm -f /etc/udev/rules.d/70-emojify-input.rules /etc/modules-load.d/emojify-uinput.conf"
