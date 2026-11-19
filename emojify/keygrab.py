@@ -308,6 +308,7 @@ class KeyCapture(QObject):
                 return
         self._wanted = True
         if self._keys_down():
+            log("capture: waiting for the keys to be released")
             self._enable(self._keyboards, True)  # read (not grab) until they are released
             return
         self._grab()

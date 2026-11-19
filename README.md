@@ -34,19 +34,19 @@ ajustes de Emojify.
 ./install.sh
 ```
 
-Qué hace:
+Qué hace (no instala ningún paquete: la release trae todo lo que necesita):
 
-1. Instala lo que falte con el gestor de tu distro (`pacman`, `apt`, `dnf` o `zypper`; pide sudo solo si
-   hace falta): PySide6, ydotool, libnotify, kwriteconfig6 y Noto Color Emoji. Si tu distro
-   no empaqueta PySide6, lo instala con pip en un entorno virtual. En ese caso funciona igual, pero sin el
-   tema de KDE ni el desenfoque.
-2. Si tu usuario no puede escribir en `/dev/uinput`, crea `/etc/udev/rules.d/60-emojify-uinput.rules`
-   (etiqueta `uaccess`: solo el usuario de la sesión activa tiene acceso, no hace falta el grupo `input`).
-3. Copia la app a `~/.local/share/emojify/app` y crea `~/.local/bin/emojify`.
+1. Si tu sesión no puede usar el teclado (crear el teclado virtual con el que se pega y leer el teclado
+   mientras el selector está abierto), crea `/etc/udev/rules.d/70-emojify-input.rules`. Es la única vez que
+   pide tu contraseña. Usa la etiqueta `uaccess`: solo el usuario de la sesión activa tiene acceso, el mismo
+   que da el grupo `input`, sin tener que cerrar sesión.
+2. Copia la app a `~/.local/share/emojify`: el código para cada Python compatible (3.11–3.14), una versión
+   autónoma que trae su propio Python y Qt, y la fuente Noto Color Emoji.
+3. Crea el lanzador `~/.local/bin/emojify`. Al arrancar usa el Python del sistema si tiene PySide6 (con el
+   desenfoque de KWin); si no, por ejemplo porque se desinstaló o Python cambió de versión, usa la versión
+   autónoma. Con `EMOJIFY_BUNDLED=1` se fuerza la autónoma.
 4. Instala el servicio systemd de usuario `emojify.service`, la activación por D-Bus, el `.desktop` y el icono.
-5. Activa `ydotool.service` de usuario (Arch lo trae; en otras distros crea `emojify-ydotoold.service`) y
-   `emojify.service`.
-6. Ejecuta `emojify --setup` (script de KWin, atajo y conflicto con el selector de Plasma).
+5. Ejecuta `emojify --setup` (script de KWin, atajo y conflicto con el selector de Plasma).
 
 Para desinstalar: `./uninstall.sh` (añade `--purge` para borrar también ajustes e historial).
 
@@ -60,7 +60,7 @@ makepkg -si
 Luego, como tu usuario:
 
 ```bash
-systemctl --user enable --now ydotool.service emojify.service
+systemctl --user enable --now emojify.service
 ```
 
 ```bash
@@ -122,25 +122,25 @@ emojis del sistema) y, mientras el selector está abierto, manda las teclas al b
 La ventana del selector no se activa nunca (igual que el teclado en pantalla de Windows), y el emoji se
 escribe en el chat con `SendInput` como caracteres Unicode. El portapapeles no se toca.
 
-**En Plasma Wayland** ninguna app puede "escribir" texto Unicode en otra ventana: ydotool y el portal
+**En Plasma Wayland** ninguna app puede "escribir" texto Unicode en otra ventana: un teclado virtual y el portal
 RemoteDesktop/libei solo envían códigos de teclas físicas, no caracteres. La única vía sin portapapeles sería
 un método de entrada (fcitx5/ibus), que reemplaza tu configuración de teclado y no funciona bien en
 Chromium/Electron sin flags. Emojify usa el portapapeles de forma transparente:
 
 1. El selector se abre **sin quitarle el foco al chat** (una regla de KWin). Emojify **toma el teclado
-   físico** (evdev) y traduce las teclas con tu distribución de teclado, tildes y teclas muertas incluidas,
+   físico** (evdev, directamente con el kernel) y traduce las teclas con tu distribución de teclado, tildes y teclas muertas incluidas,
    para el buscador. Por eso ninguna tecla llega al chat mientras eliges.
 2. Al abrir, guarda una copia de lo que tenías en el portapapeles. Lo hace con el protocolo *data-control*
    de Wayland (el mismo que usa Klipper), que no necesita el foco.
 3. Al elegir, pone el emoji en el portapapeles, marcado para que **Klipper no lo guarde en el historial**.
-4. Envía **Ctrl+V** con `ydotoold`, o **Ctrl+Shift+V** en terminales. Como el chat ya tiene el foco, el
+4. Envía **Ctrl+V** con su propio teclado virtual (uinput), o **Ctrl+Shift+V** en terminales. Como el chat ya tiene el foco, el
    emoji aparece en unos 5 ms.
 5. Al terminar, **restaura lo que tenías copiado**. Si eliges varios mientras se pega uno, se pegan juntos.
 
-Sin el grupo `input`, Emojify vuelve al modo anterior: toma el foco y se lo devuelve al
+Sin acceso al teclado (ni la regla udev ni el grupo `input`), Emojify vuelve al modo anterior: toma el foco y se lo devuelve al
 chat para pegar. Ese modo también funciona, pero es algo más lento y un Enter muy rápido podría llegar al chat.
 
-Si algo falla (ydotoold caído, o la ventana destino no aceptó el pegado), el emoji queda en el portapapeles
+Si algo falla (sin acceso a `/dev/uinput`, o la ventana destino no aceptó el pegado), el emoji queda en el portapapeles
 y aparece una notificación. Nunca falla en silencio. *Ajustes → Inserción → Diagnóstico* muestra qué
 funciona y cómo arreglar lo que no.
 
@@ -220,16 +220,16 @@ heredan del idioma padre (`es-419` → `es`).
 | | Estado |
 |---|---|
 | Arch, CachyOS, EndeavourOS, Manjaro | Probado en CachyOS (Plasma 6.8, Wayland). `install.sh` o PKGBUILD |
-| Fedora KDE (40+), openSUSE Tumbleweed, Kubuntu 24.10+, KDE neon, Debian 13 | `install.sh` instala los paquetes con `dnf`, `zypper` o `apt` (sin probar) |
-| Plasma 6 en X11 | Debería funcionar: KWin, ydotool y el portapapeles se comportan igual (sin probar) |
+| Fedora KDE (40+), openSUSE Tumbleweed, Kubuntu 24.10+, KDE neon, Debian 13 | `install.sh`: no necesita paquetes (sin probar) |
+| Plasma 6 en X11 | Debería funcionar: KWin, el teclado virtual y el portapapeles se comportan igual (sin probar) |
 | Plasma 5 (Debian 12, Kubuntu 22.04/24.04) | No: el script de KWin usa la API de Plasma 6 |
 | GNOME, Sway, Hyprland, otros | No: el atajo, la posición y el foco dependen del script de KWin |
 | Windows 10 / 11 (64 bits) | Instalador o portable. Se prueba en Windows 11 automáticamente en cada versión |
 | macOS | No |
 
-Requisitos: Python ≥ 3.11, PySide6 ≥ 6.5, ydotool ≥ 1.0 (la versión 0.1.x de Debian 12 no sirve),
-`kwriteconfig6`, `dbus-send` y una fuente de emojis a color. Recomendado: estar en el grupo `input`
-(para que el chat no pierda el foco). Windows: nada, el instalador lo trae todo.
+Requisitos en Linux: Plasma 6 en un PC de 64 bits (x86_64) con systemd. Nada más: la release trae Python,
+Qt y la fuente de emojis. Si el sistema tiene Python 3.11–3.14 con PySide6 ≥ 6.5, los usa para tener el
+desenfoque de KWin. Windows: nada, el instalador lo trae todo.
 
 ## Solución de problemas
 
@@ -242,17 +242,7 @@ qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded emojify
 Si da `false`, ejecuta `emojify --setup`. Comprueba también en *Ajustes del sistema → Atajos → KWin* que
 "Emojify" tenga Meta+. y que nada más lo use.
 
-**Se abre pero el emoji no se pega (llega una notificación).** ydotoold no está corriendo o no tiene acceso
-a `/dev/uinput`:
-
-```bash
-systemctl --user status ydotool.service
-```
-
-```bash
-ls -l /dev/uinput
-```
-
+**Se abre pero el emoji no se pega (llega una notificación).** Tu sesión no tiene acceso a `/dev/uinput`.
 Vuelve a ejecutar `./install.sh` para crear la regla udev. Mientras tanto, el emoji queda en el portapapeles.
 
 **En una app concreta se pega tarde o no se pega.** Sube `paste_delay_ms` (por ejemplo a 80). Si es una
@@ -266,12 +256,12 @@ si pegas la bandera a mano. En los cuadros de texto normales se borra entera.
 **Se pega lo que tenía copiado antes.** La app destino tardó más de lo normal en leer el portapapeles. Sube
 `paste_delay_ms` o activa `keep_in_clipboard`.
 
-**Wayland vs X11.** Está hecho y probado para Plasma Wayland. En Plasma X11 funciona igual: KWin, ydotool y
+**Wayland vs X11.** Está hecho y probado para Plasma Wayland. En Plasma X11 funciona igual: KWin, el teclado virtual y
 el portapapeles se comportan igual, aunque no lo probé. Fuera de KDE no funcionan el atajo ni la posición,
 porque dependen del script de KWin.
 
 **El chat pierde el foco al abrir Emojify** (Linux). Falta la captura del teclado: mira *Ajustes →
-Inserción → Diagnóstico*. Normalmente basta con `sudo usermod -aG input $USER` y volver a iniciar sesión.
+Inserción → Diagnóstico*. Vuelve a ejecutar `./install.sh`: crea la regla udev que da acceso al teclado.
 
 **Windows: Win+. sigue abriendo el panel de Windows.** Emojify no está corriendo (búscalo en el menú Inicio)
 o un programa con permisos de administrador tiene el foco: Windows no deja que una app normal lea el teclado
@@ -294,9 +284,10 @@ emojify/
   state.py       recientes, conteo de uso, favoritos
   app.py         servicio residente, bandeja, actualizaciones, flujo de inserción
   desktop.py     elige la integración del sistema: kde.py o win.py
-  insert.py      Linux: portapapeles + ydotoold + restauración
+  insert.py      Linux: portapapeles + teclado virtual propio (uinput) + restauración
   wlclip.py      Linux: portapapeles sin foco (protocolo Wayland data-control)
-  keygrab.py     Linux: captura del teclado (evdev) y traducción (xkbcommon)
+  keygrab.py     Linux: captura del teclado y traducción (xkbcommon)
+  inputdev.py    Linux: lo poco de evdev que hace falta, con ioctl (sin python-evdev)
   kde.py         Linux: script KWin, atajos (kglobalaccel), notificaciones, autoinicio
   winhook.py     Windows: hooks de teclado/ratón, atajo, SendInput
   win.py, ipc.py Windows: notificaciones, autoinicio, instancia única

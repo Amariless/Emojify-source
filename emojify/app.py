@@ -313,6 +313,7 @@ class EmojifyApp(QObject):
 
     def on_activated(self, window_class: str) -> None:
         """KWin: a window other than the picker got the focus."""
+        log("window activated:", window_class or "?")
         self.picker_focused = False
         if window_class:
             self.target_class = window_class

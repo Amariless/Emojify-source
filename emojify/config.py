@@ -39,7 +39,7 @@ class General:
 
 @dataclass
 class Insertion:
-    method: str = "paste"  # paste (pegar solo con ydotool) | clipboard (solo copiar)
+    method: str = "paste"  # paste (pegar en la ventana activa) | clipboard (solo copiar)
     keep_in_clipboard: bool = False  # dejar el emoji en el portapapeles en vez de restaurar el anterior
     capture_keyboard: bool = True  # el chat conserva el foco; Emojify lee el teclado mientras está abierto
     paste_delay_ms: int = 0  # terminals always wait at least TERMINAL_MIN_DELAY_MS

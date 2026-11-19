@@ -81,6 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: emojify-linux
+          retention-days: 7  # the private repo has 500 MB for artifacts; releases keep the files
           path: |
             dist/*.tar.gz
             dist/*.sha256
@@ -138,6 +139,7 @@ jobs:
         if: always()
         with:
           name: emojify-windows
+          retention-days: 7
           path: |
             dist/*.exe
             dist/*.zip
