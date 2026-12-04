@@ -63,6 +63,19 @@ jobs:
           --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQuickWidgets
           --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtPdf --exclude-module PySide6.QtWebEngineCore
           packaging/launch.py
+      - name: Leave out the libraries every Plasma 6 system has
+        # Older copies can't read the system's newer font and keyboard configuration.
+        run: |
+          cd build/bundle/emojify/_internal
+          for f in lib*.so*; do
+            case $f in
+              libpython*|libssl*|libcrypto*|libffi*|liblzma*|libbz2*|libuuid*|libQt6*|libicu*|libpyside*|libshiboken*) ;;
+              *) rm "$f" ;;
+            esac
+          done
+          find . -path '*plugins*' \( -name 'libqgtk3.so' -o -path '*egldeviceintegrations*' -o -name 'libqeglfs.so' \
+            -o -name 'libqlinuxfb.so' -o -name 'libqvnc.so' -o -name 'libqvkkhrdisplay.so' -o -name 'libqminimal*.so' \
+            -o -path '*generic*' \) -delete
       - name: Bundle contents
         run: |
           du -sh build/bundle/emojify
@@ -73,6 +86,7 @@ jobs:
       - name: Smoke test (no session, offscreen)
         run: |
           build/bundle/emojify/emojify --version
+          build/bundle/emojify/emojify --update --force | tee update.log; grep -q "1[0-9][0-9][0-9] emojis" update.log  # HTTPS
           dbus-run-session -- sh -c 'EMOJIFY_DEBUG=1 QT_QPA_PLATFORM=offscreen timeout 15 build/bundle/emojify/emojify --daemon > smoke.log 2>&1; true'
           cat smoke.log | tail -20
           grep -q " ready " smoke.log

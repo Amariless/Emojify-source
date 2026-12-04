@@ -552,6 +552,9 @@ def run_daemon(show: str = "") -> int:
         # draws it in color, flags included.
         os.environ.setdefault("QT_QPA_PLATFORM", "windows:fontengine=freetype")
     qapp = QApplication(sys.argv[:1])
+    if getattr(sys, "frozen", False):
+        # PyInstaller's path to our Qt plugins: Qt has read it; the apps we open must not inherit it.
+        os.environ.pop("QT_PLUGIN_PATH", None)
     qapp.setApplicationName(APP_ID)  # no display name: Qt would append it to the picker's title
     qapp.setApplicationVersion(__version__)
     qapp.setDesktopFileName(APP_ID)

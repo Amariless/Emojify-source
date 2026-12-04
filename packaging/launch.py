@@ -11,6 +11,16 @@ if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
         os.environ.pop("LD_LIBRARY_PATH", None)
     else:
         os.environ["LD_LIBRARY_PATH"] = orig
+    # The bundled OpenSSL looks for certificates where the build machine keeps them.
+    for certs in (
+        "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Arch
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # Fedora
+        "/etc/ssl/ca-bundle.pem",  # openSUSE
+        "/etc/ssl/cert.pem",
+    ):
+        if os.path.exists(certs):
+            os.environ.setdefault("SSL_CERT_FILE", certs)
+            break
 
 from emojify.cli import main  # noqa: E402
 
