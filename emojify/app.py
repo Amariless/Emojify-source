@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -9,7 +10,7 @@ import threading
 import time
 from dataclasses import asdict
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import QFileSystemWatcher, QObject, QProcess, QProcessEnvironment, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -445,6 +446,14 @@ class EmojifyApp(QObject):
 
     def check_app_update(self, notify: bool, done=None) -> None:
         """Looks for a newer Emojify release (in a thread); tells the user once per version."""
+        if not WINDOWS:
+            def got(result: dict | None, error: str) -> None:
+                if result and result.get("error"):
+                    log("app update check failed:", result["error"])
+                self._app_update_done.emit(str((result or {}).get("latest", "")), notify, done)
+
+            self._network_job("app-version", got)
+            return
         from . import appupdate
 
         def work() -> None:
@@ -456,6 +465,41 @@ class EmojifyApp(QObject):
             self._app_update_done.emit(latest, notify, done)
 
         threading.Thread(target=work, name="emojify-app-update", daemon=True).start()
+
+    def _network_job(self, job: str, on_result) -> None:
+        """Runs `emojify --worker job` and passes its JSON result (None if it failed) and its last error
+        line to on_result. The daemon itself never loads the HTTP/TLS modules or keeps the downloaded data."""
+        proc = QProcess(self)
+        if getattr(sys, "frozen", False):
+            args = ["--worker", job]
+        else:
+            args = ["-m", "emojify", "--worker", job]
+            env = QProcessEnvironment.systemEnvironment()
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            old = env.value("PYTHONPATH")
+            env.insert("PYTHONPATH", root + (os.pathsep + old if old else ""))
+            proc.setProcessEnvironment(env)
+
+        def finish(*_args) -> None:
+            if proc.property("emojify_done"):
+                return
+            proc.setProperty("emojify_done", True)
+            lines = bytes(proc.readAllStandardOutput().data()).decode(errors="replace").strip().splitlines()
+            err = bytes(proc.readAllStandardError().data()).decode(errors="replace").strip().splitlines()
+            try:
+                result = json.loads(lines[-1]) if lines else None
+            except ValueError:
+                result = None
+            if not isinstance(result, dict):
+                result = None
+                log("network job failed:", job, *(err[-3:] or [proc.errorString()]))
+            proc.deleteLater()
+            on_result(result, err[-1] if err else proc.errorString())
+
+        proc.finished.connect(finish)
+        proc.errorOccurred.connect(lambda e: finish() if e == QProcess.ProcessError.FailedToStart else None)
+        QTimer.singleShot(300_000, proc, proc.kill)  # a stuck download must not block the next ones
+        proc.start(sys.executable, args)
 
     @Slot(str, bool, object)
     def _app_update_finished(self, latest: str, notify: bool, done) -> None:
@@ -479,6 +523,17 @@ class EmojifyApp(QObject):
                 done(False, _("Ya hay una actualización en curso."))
             return
         self._updating = True
+
+        if not WINDOWS:
+            def got(result: dict | None, error: str) -> None:
+                if result:
+                    self._update_done.emit(int(result["code"]), str(result["message"]), (quiet, done))
+                else:
+                    self._update_done.emit(1, _("No se pudo actualizar (se mantiene la versión anterior): {error}")
+                                           .format(error=error), (quiet, done))
+
+            self._network_job("update-force" if force else "update", got)
+            return
 
         def work() -> None:
             code, message = update_data(force)

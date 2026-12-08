@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ class Emoji:
     version: float
     order: int
     names: dict[str, str]
-    keywords: dict[str, list[str]]
+    keywords: dict[str, tuple[str, ...]]
     tones: dict[Any, str] = field(default_factory=dict)  # tone (int or tuple) -> emoji
     emoticons: list[str] = field(default_factory=list)
     popularity: float = 0.0  # 0..1, from POPULAR
@@ -102,7 +103,10 @@ def from_dict(data: dict[str, Any], path: Path) -> EmojiDB:
     emojis = []
     for order, d in enumerate(data["emojis"]):
         tones = {(tuple(t) if isinstance(t, list) else t): ch for t, ch, *_ in d.get("t", [])}
-        emojis.append(Emoji(d["e"], d["g"], float(d.get("v", 0)), order, d["n"], d.get("k", {}), tones, d.get("x", [])))
+        # Interned: the same keywords repeat across hundreds of emojis, and the search index shares them.
+        names = {loc: sys.intern(n) for loc, n in d["n"].items()}
+        keywords = {loc: tuple(sys.intern(k) for k in ks) for loc, ks in d.get("k", {}).items()}
+        emojis.append(Emoji(d["e"], d["g"], float(d.get("v", 0)), order, names, keywords, tones, d.get("x", [])))
     groups = [Group(g["id"], g["names"]) for g in data["groups"]]
     return EmojiDB(emojis, groups, data["locales"], data.get("sources", {}), path)
 

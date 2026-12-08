@@ -11,7 +11,6 @@ import gzip
 import json
 import os
 import tempfile
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -193,6 +192,8 @@ def save_atomic(data: dict[str, Any], path: Path) -> None:
 # --- network -----------------------------------------------------------------
 
 def http_json(url: str, timeout: float = 20) -> Any:
+    import urllib.request  # ~5 MB with TLS: only when downloading
+
     req = urllib.request.Request(url, headers={"User-Agent": "emojify"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)

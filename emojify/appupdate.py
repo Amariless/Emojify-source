@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import urllib.request
 
 from . import __version__
 
@@ -22,6 +21,8 @@ def is_newer(candidate: str, current: str = __version__) -> bool:
 
 def latest_version(timeout: float = 15) -> str:
     """Version of the latest release, e.g. "1.0.1". Raises on network errors."""
+    import urllib.request
+
     req = urllib.request.Request(LATEST_API, headers={"User-Agent": "emojify", "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return str(json.load(resp)["tag_name"]).lstrip("v")

@@ -72,6 +72,24 @@ def cmd_update(force: bool) -> int:
     return code
 
 
+def cmd_worker(job: str) -> int:
+    """Network jobs of the daemon, in a process of their own: prints one JSON line."""
+    import json
+
+    if job == "app-version":
+        from . import appupdate
+
+        try:
+            result = {"latest": appupdate.latest_version()}
+        except Exception as exc:
+            result = {"latest": "", "error": str(exc)}
+    else:
+        code, message = update_data(force=job == "update-force")
+        result = {"code": code, "message": message}
+    print(json.dumps(result))
+    return 0
+
+
 def cmd_setup() -> int:
     """Per-user desktop setup (used by the installer and the PKGBUILD hint)."""
     from PySide6.QtGui import QGuiApplication
@@ -138,10 +156,13 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--quit", action="store_true", help="cerrar la instancia en ejecución")
     group.add_argument("--setup", action="store_true", help="configurar la integración con el escritorio (atajo, inicio)")
     group.add_argument("--unsetup", action="store_true", help="quitar la integración con el escritorio")
+    group.add_argument("--worker", choices=["update", "update-force", "app-version"], help=argparse.SUPPRESS)
     parser.add_argument("--force", action="store_true", help="con --update: descargar aunque no haya versión nueva")
     parser.add_argument("--version", action="version", version=f"emojify {__version__}")
     args = parser.parse_args(argv)
 
+    if args.worker:
+        return cmd_worker(args.worker)
     if args.update:
         code = cmd_update(args.force)
         if code in (0, UPDATED_NO_NEW):

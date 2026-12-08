@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+- Usa unos 15 MB menos de memoria. El índice de búsqueda ocupa la mitad con los mismos resultados, y en Linux
+  las descargas (datos de emojis y avisos de versión) se hacen en un proceso aparte que termina al acabar.
+
 ## 1.1.0
 
 **Linux: funciona sin depender de lo que tengas instalado**

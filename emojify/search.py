@@ -8,6 +8,7 @@ the caller supplied boost (usage) and then by Unicode order.
 from __future__ import annotations
 
 import bisect
+import sys
 import unicodedata
 from collections import defaultdict
 from typing import Iterable
@@ -58,14 +59,18 @@ def distance(a: str, b: str, limit: int) -> int:
 
 
 class _Entry:
-    __slots__ = ("emoji", "names", "name_words", "keywords", "tokens")
+    # Tuples of interned strings: the index lives as long as the daemon, and sets/lists of
+    # duplicated words were most of its memory.
+    __slots__ = ("emoji", "names", "name_words", "keywords")
 
     def __init__(self, emoji: Emoji, locales: list[str]) -> None:
         self.emoji = emoji
-        self.names = list(dict.fromkeys(normalize(emoji.names[l]) for l in locales if l in emoji.names))
-        self.keywords = list(dict.fromkeys(normalize(k) for l in locales for k in emoji.keywords.get(l, [])))
-        self.name_words = {w for n in self.names for w in n.split()}
-        self.tokens = self.name_words | {w for k in self.keywords for w in k.split()}
+        self.names = tuple(dict.fromkeys(sys.intern(normalize(emoji.names[l])) for l in locales if l in emoji.names))
+        self.keywords = tuple(dict.fromkeys(sys.intern(normalize(k)) for l in locales for k in emoji.keywords.get(l, [])))
+        self.name_words = tuple(dict.fromkeys(sys.intern(w) for n in self.names for w in n.split()))
+
+    def tokens(self) -> set[str]:
+        return {*self.name_words, *(sys.intern(w) for k in self.keywords for w in k.split())}
 
 
 class SearchIndex:
@@ -76,11 +81,11 @@ class SearchIndex:
     def set_locales(self, locales: list[str]) -> None:
         self.locales = list(locales) or ["en"]
         self._entries = [_Entry(e, self.locales) for e in self._emojis]
-        postings: dict[str, set[int]] = defaultdict(set)
+        postings: dict[str, list[int]] = defaultdict(list)
         for i, entry in enumerate(self._entries):
-            for tok in entry.tokens:
-                postings[tok].add(i)
-        self._postings = dict(postings)
+            for tok in entry.tokens():
+                postings[tok].append(i)
+        self._postings = {tok: tuple(ids) for tok, ids in postings.items()}
         self._vocab = sorted(postings)
         self._fuzzy_cache: dict[str, dict[str, int]] = {}
         self._emoticons: dict[str, list[int]] = defaultdict(list)
