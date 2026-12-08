@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 1.1.1
 
 - Usa unos 15 MB menos de memoria. El índice de búsqueda ocupa la mitad con los mismos resultados, y en Linux
   las descargas (datos de emojis y avisos de versión) se hacen en un proceso aparte que termina al acabar.

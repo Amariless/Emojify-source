@@ -6,6 +6,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: write  # tag builds attach their files to a draft release here (no artifact quota)
+
 jobs:
   linux-tests:
     runs-on: ubuntu-latest
@@ -92,10 +95,18 @@ jobs:
           grep -q " ready " smoke.log
       - name: Release tarball
         run: BUNDLE=build/bundle/emojify FONT=fonts/NotoColorEmoji.ttf bash tools/build_release.sh
+      - name: Attach to the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes "CI build" 2>/dev/null || true
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256 --clobber
       - uses: actions/upload-artifact@v4
+        continue-on-error: true  # the private repo has 500 MB for artifacts: a full quota mustn't fail the build
         with:
           name: emojify-linux
-          retention-days: 7  # the private repo has 500 MB for artifacts; releases keep the files
+          retention-days: 7
           path: |
             dist/*.tar.gz
             dist/*.sha256
@@ -149,8 +160,17 @@ jobs:
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           & $iscc "/DAppVersion=$version" packaging/windows/emojify.iss
           Compress-Archive -Path dist/Emojify -DestinationPath "dist/Emojify-$version-windows-portable.zip"
+      - name: Attach to the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes "CI build" 2>/dev/null || true
+          gh release upload "$GITHUB_REF_NAME" dist/*.exe dist/*.zip --clobber
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: emojify-windows
           retention-days: 7
