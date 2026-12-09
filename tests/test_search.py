@@ -117,3 +117,24 @@ def test_real_data_common_queries():
     assert "😂" in chars(idx.search("jaja", limit=5))
     assert chars(idx.search("cohete"))[0] == "🚀"
     assert chars(idx.search("perrro"))[0] in {"🐕", "🐶"}
+
+
+def test_shortcodes():
+    sob = Emoji("😭", 0, 1.0, 0, {"en": "loudly crying face", "es": "cara llorando fuerte"}, {}, shortcodes=("sob",))
+    up = Emoji("👍", 0, 1.0, 1, {"en": "thumbs up", "es": "pulgar hacia arriba"}, {}, shortcodes=("+1", "thumbsup"))
+    env = Emoji("✉️", 0, 1.0, 2, {"en": "envelope", "es": "sobre"}, {"es": ["sobre", "carta"]})
+    index = SearchIndex([env, sob, up], ["es", "en"])
+    assert chars(index.search("sob"))[0] == "😭"  # not ✉️ ("sobre")
+    assert chars(index.search(":sob:"))[0] == "😭"
+    assert chars(index.search("+1")) [0] == "👍"
+    assert chars(index.search(":thumbs"))[0] == "👍"
+
+
+def test_custom_words(index):
+    assert "🚀" not in chars(index.search("internet"))
+    index.set_custom({"🚀": ["internet", "Lanzamiento rápido"]})
+    assert chars(index.search("internet"))[0] == "🚀"
+    assert chars(index.search("lanzamiento"))[0] == "🚀"  # normalized like everything else
+    assert chars(index.search("fuego"))[0] == "🔥"  # other searches don't change
+    index.set_custom({})
+    assert "🚀" not in chars(index.search("internet"))

@@ -17,7 +17,8 @@ from typing import Any, Callable
 
 from .i18n import _
 
-SCHEMA = 1
+SCHEMA = 2  # 2: shortcodes ("s")
+READABLE_SCHEMAS = (1, 2)
 COMPONENT_GROUP = 2  # skin tone / hair modifiers, not pickable on their own
 MIN_EMOJIS = 1000
 
@@ -27,6 +28,8 @@ EMOJIBASE_LOCALES = {
     "ja", "ko", "lt", "ms", "nb", "nl", "pl", "pt", "ru", "sv", "th", "uk", "zh", "zh-hant",
 }
 DEFAULT_LOCALES = ["en", "es", "es-419"]
+# Shortcodes people know from GitHub and Slack/Discord (:sob:, :+1:), merged in this order.
+SHORTCODE_SETS = ["github", "iamcal"]
 
 JSDELIVR_API = "https://data.jsdelivr.com/v1/package/npm/{pkg}"
 EMOJIBASE_URL = "https://cdn.jsdelivr.net/npm/emojibase-data@{ver}/{loc}/{file}"
@@ -94,6 +97,7 @@ def build(
     locale_maps: dict[str, LocaleMaps],
     group_messages: dict[str, dict[str, str]],
     sources: dict[str, str] | None = None,
+    shortcodes: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Merge the English Emojibase structure with per-locale names and keywords.
 
@@ -134,6 +138,9 @@ def build(
         entry["k"] = {loc: kw for loc in locales if (kw := lookup(1, loc, k))}
         if item.get("skins"):
             entry["t"] = [[s["tone"], s["emoji"], s.get("version", entry["v"])] for s in item["skins"]]
+        codes = (shortcodes or {}).get(item.get("hexcode", ""))
+        if codes:
+            entry["s"] = codes
         emoticon = item.get("emoticon")
         if emoticon:
             entry["x"] = emoticon if isinstance(emoticon, list) else [emoticon]
@@ -150,7 +157,7 @@ def build(
 
 
 def validate(data: Any) -> None:
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+    if not isinstance(data, dict) or data.get("schema") not in READABLE_SCHEMAS:
         raise DataError("formato desconocido")
     emojis, groups = data.get("emojis"), data.get("groups")
     if not isinstance(emojis, list) or len(emojis) < MIN_EMOJIS:
@@ -229,7 +236,21 @@ def download(locales: list[str], fetch: Fetch = http_json) -> dict[str, Any]:
                 der = {}
             maps[loc] = cldr_maps(ann, der)
 
-    return build(base, locales, maps, messages, {"emojibase": eb_ver, "cldr": cldr_ver})
+    return build(base, locales, maps, messages, {"emojibase": eb_ver, "cldr": cldr_ver},
+                 merge_shortcodes(fetch(EMOJIBASE_URL.format(ver=eb_ver, loc="en", file=f"shortcodes/{name}.json"))
+                                  for name in SHORTCODE_SETS))
+
+
+def merge_shortcodes(sets) -> dict[str, list[str]]:
+    """Emojibase shortcode files (hexcode -> code or [codes]) merged into hexcode -> [codes]."""
+    merged: dict[str, list[str]] = {}
+    for data in sets:
+        for hexcode, codes in data.items():
+            out = merged.setdefault(hexcode, [])
+            for code in [codes] if isinstance(codes, str) else codes:
+                if code not in out:
+                    out.append(code)
+    return merged
 
 
 def update(path: Path, locales: list[str], current: dict[str, Any] | None = None, force: bool = False,
@@ -241,7 +262,7 @@ def update(path: Path, locales: list[str], current: dict[str, Any] | None = None
             "emojibase": latest_version("emojibase-data", fetch),
             "cldr": latest_version("cldr-annotations-full", fetch),
         }
-        if same_sources and set(locales) <= set(current.get("locales", [])):
+        if same_sources and set(locales) <= set(current.get("locales", [])) and current.get("schema") == SCHEMA:
             return False, _("Los datos ya están al día.")
     data = download(locales, fetch)
     validate(data)

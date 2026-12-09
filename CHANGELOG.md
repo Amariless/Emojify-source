@@ -1,5 +1,18 @@
 # Cambios
 
+## Sin publicar
+
+- **Kaomoji y símbolos** tienen su propio apartado: pestañas Emojis · Kaomoji · Símbolos arriba del
+  selector (o Ctrl+Tab). Hay unos 90 kaomoji por emoción y unos 250 símbolos (flechas, matemáticas,
+  monedas, fracciones, griego…). Los símbolos también aparecen si escribes su forma ASCII: `->` da →,
+  `<=` da ≤, `(c)` da ©, `1/2` da ½. Si buscas algo que solo está en otro apartado, el selector te lo dice.
+- **Shortcodes de Discord y Slack:** `:sob:`, `+1`, `thumbsup` o `joy` encuentran el emoji. La vista
+  previa muestra su shortcode.
+- **Palabras propias:** clic derecho en un emoji, «Palabras propias…» (o Ctrl+T), y escribe las palabras
+  con las que tú lo buscas, separadas por comas. Salen primero en los resultados.
+- **Lo reciente pesa más:** lo que usas a menudo ahora pierde la mitad de su peso cada 30 días sin usarlo,
+  así lo que usas hoy sube antes que lo que usabas hace meses.
+
 ## 1.1.1
 
 - Usa unos 15 MB menos de memoria. El índice de búsqueda ocupa la mitad con los mismos resultados, y en Linux

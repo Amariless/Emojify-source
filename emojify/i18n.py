@@ -32,6 +32,11 @@ def current() -> str:
     return _current
 
 
+def N_(text: str) -> str:
+    """Marks a string for translation where it is defined; `_()` translates it where it is shown."""
+    return text
+
+
 def _(text: str) -> str:
     if _current == SOURCE:
         return text

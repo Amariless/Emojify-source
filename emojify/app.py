@@ -14,7 +14,7 @@ from PySide6.QtCore import QFileSystemWatcher, QObject, QProcess, QProcessEnviro
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import APP_ID, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__, config, emojidata, i18n, paths, state
+from . import APP_ID, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__, builder, config, emojidata, i18n, paths, state
 from .cli import UP_TO_DATE, UPDATED_NO_NEW, update_data
 from .debug import install_error_log, log
 from .desktop import WINDOWS, backend as desk
@@ -22,7 +22,7 @@ from .i18n import _
 from .search import SearchIndex
 from .ui import fontcheck
 from .ui.effects import kwindoweffects
-from .ui.picker import Picker
+from .ui.picker import EMOJI, Picker
 
 UPDATE_INTERVAL_DAYS = 1  # check the Emojibase/CLDR versions once a day
 
@@ -103,7 +103,7 @@ class EmojifyApp(QObject):
         i18n.set_language(self.cfg.general.ui_language)
         self.st = state.load()
         self.db = emojidata.load()
-        self.index = SearchIndex(self.db.emojis, self.cfg.general.languages)
+        self.index = SearchIndex(self.db.emojis, self.cfg.general.languages, self.st.custom_words)
         self.supported = fontcheck.supported(self.db)
         self.family = fontcheck.emoji_family()
         self.target_class = ""
@@ -277,7 +277,7 @@ class EmojifyApp(QObject):
             self.picker.dismiss()
 
     def _insert(self, text: str, close: bool) -> None:
-        self.st.record(text, self.cfg.general.recents_max)
+        self.st.record(text, self.cfg.general.recents_max, extra=self.picker.mode != EMOJI)  # kaomoji / symbol
         QTimer.singleShot(0, lambda: state.save(self.st))
         if self.picker.capture_mode:
             self.inserter.insert(text, self.target_class, focused=True)  # the chat never lost the focus
@@ -434,7 +434,9 @@ class EmojifyApp(QObject):
     # -- data updates -------------------------------------------------------------
 
     def _maybe_check_updates(self) -> None:
-        if not self.st.update_check_due(UPDATE_INTERVAL_DAYS):
+        # Data from an older Emojify (e.g. without shortcodes) is refreshed right away.
+        outdated = self.db.schema < builder.SCHEMA and self.db.path != paths.BUNDLED_EMOJI_FILE
+        if not self.st.update_check_due(UPDATE_INTERVAL_DAYS) and not outdated:
             return
         if self.cfg.system.check_updates:
             self.run_update(force=False, quiet=True)
@@ -586,7 +588,7 @@ class EmojifyApp(QObject):
             desk.notify(_("Emojify: datos inválidos"), str(exc))
             return
         self.db = db
-        self.index = SearchIndex(db.emojis, self.cfg.general.languages)
+        self.index = SearchIndex(db.emojis, self.cfg.general.languages, self.st.custom_words)
         self.supported = fontcheck.supported(db)
         was_visible = self.picker.isVisible()
         self.picker.dismiss()

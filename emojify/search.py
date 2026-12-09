@@ -18,6 +18,8 @@ from .emojidata import Emoji
 EMOTICON, EXACT, NAME_PREFIX, WORD_PREFIX, KEYWORD, KEYWORD_PREFIX, FUZZY, SUBSTRING = (
     1100, 1000, 900, 800, 700, 600, 300, 150,
 )
+SHORTCODE = 950  # ":sob:" typed exactly: above a name that merely starts with it
+CUSTOM, CUSTOM_PREFIX = 1050, 960  # the user's own words for an emoji win over everything but emoticons
 
 
 def normalize(text: str) -> str:
@@ -61,26 +63,33 @@ def distance(a: str, b: str, limit: int) -> int:
 class _Entry:
     # Tuples of interned strings: the index lives as long as the daemon, and sets/lists of
     # duplicated words were most of its memory.
-    __slots__ = ("emoji", "names", "name_words", "keywords")
+    __slots__ = ("emoji", "names", "name_words", "keywords", "custom")
 
-    def __init__(self, emoji: Emoji, locales: list[str]) -> None:
+    def __init__(self, emoji: Emoji, locales: list[str], custom: Iterable[str] = ()) -> None:
         self.emoji = emoji
+        self.custom = tuple(dict.fromkeys(sys.intern(w) for c in custom if (w := normalize(c))))
         self.names = tuple(dict.fromkeys(sys.intern(normalize(emoji.names[l])) for l in locales if l in emoji.names))
-        self.keywords = tuple(dict.fromkeys(sys.intern(normalize(k)) for l in locales for k in emoji.keywords.get(l, [])))
+        self.keywords = tuple(dict.fromkeys(sys.intern(normalize(k)) for k in (
+            *(k for l in locales for k in emoji.keywords.get(l, ())), *emoji.shortcodes) if normalize(k)))
         self.name_words = tuple(dict.fromkeys(sys.intern(w) for n in self.names for w in n.split()))
 
     def tokens(self) -> set[str]:
-        return {*self.name_words, *(sys.intern(w) for k in self.keywords for w in k.split())}
+        return {*self.name_words, *(sys.intern(w) for k in (*self.keywords, *self.custom) for w in k.split())}
 
 
 class SearchIndex:
-    def __init__(self, emojis: Iterable[Emoji], locales: list[str]) -> None:
+    def __init__(self, emojis: Iterable[Emoji], locales: list[str], custom: dict[str, list[str]] | None = None) -> None:
         self._emojis = list(emojis)
+        self.custom = custom if custom is not None else {}  # emoji (base) -> the user's own words
         self.set_locales(locales)
+
+    def set_custom(self, custom: dict[str, list[str]]) -> None:
+        self.custom = custom
+        self.set_locales(self.locales)
 
     def set_locales(self, locales: list[str]) -> None:
         self.locales = list(locales) or ["en"]
-        self._entries = [_Entry(e, self.locales) for e in self._emojis]
+        self._entries = [_Entry(e, self.locales, self.custom.get(e.char, ())) for e in self._emojis]
         postings: dict[str, list[int]] = defaultdict(list)
         for i, entry in enumerate(self._entries):
             for tok in entry.tokens():
@@ -89,9 +98,12 @@ class SearchIndex:
         self._vocab = sorted(postings)
         self._fuzzy_cache: dict[str, dict[str, int]] = {}
         self._emoticons: dict[str, list[int]] = defaultdict(list)
+        self._shortcodes: dict[str, list[int]] = defaultdict(list)
         for i, entry in enumerate(self._entries):
             for emo in entry.emoji.emoticons:
                 self._emoticons[emo.casefold()].append(i)
+            for code in entry.emoji.shortcodes:
+                self._shortcodes[code.casefold()].append(i)
 
     # -- token level helpers --------------------------------------------------
 
@@ -138,6 +150,9 @@ class SearchIndex:
 
         for i in self._emoticons.get(raw, []):
             scores[i] = EMOTICON
+        code = raw.strip(":")
+        for i in self._shortcodes.get(code, []) if code else []:
+            scores[i] = max(scores.get(i, 0), SHORTCODE + 30 * self._entries[i].emoji.popularity)
 
         q_tokens = q.split()
         if q_tokens:
@@ -185,6 +200,10 @@ class SearchIndex:
     @staticmethod
     def _score(entry: _Entry, q: str, q_tokens: list[str], typos: int | None) -> float:
         """`typos` is None when the emoji only matched as a name substring."""
+        if q in entry.custom:
+            return CUSTOM
+        if typos == 0 and any(c.startswith(q) for c in entry.custom):
+            return CUSTOM_PREFIX
         if q in entry.names:
             return EXACT
         # The query as whole word(s) of a name ("heart" in "red heart") beats a

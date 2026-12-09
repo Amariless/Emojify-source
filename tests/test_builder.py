@@ -7,7 +7,7 @@ from emojify import builder, emojidata
 
 BASE = [
     {"label": "regional indicator A", "emoji": "🇦", "hexcode": "1F1E6", "version": 0},  # no group: skipped
-    {"label": "grinning face", "emoji": "😀", "tags": ["face", "grin"], "group": 0, "order": 1, "version": 1,
+    {"label": "grinning face", "emoji": "😀", "hexcode": "1F600", "tags": ["face", "grin"], "group": 0, "order": 1, "version": 1,
      "emoticon": ":D"},
     {"label": "red heart", "emoji": "❤️", "tags": ["heart"], "group": 0, "order": 2, "version": 0.6,
      "emoticon": ["<3", "♥"]},
@@ -138,6 +138,10 @@ def test_update_with_fake_network(tmp_path):
             return big_base
         if url.endswith("/es/data.json"):
             return ES
+        if url.endswith("/shortcodes/github.json"):
+            return {"1F600": "grinning"}
+        if url.endswith("/shortcodes/iamcal.json"):
+            return {"1F600": ["grinning", "grin_face"]}
         if url.endswith("messages.json"):
             return {"groups": [{"order": 0, "message": "g0"}, {"order": 1, "message": "g1"}]}
         if "annotationsDerived/es-419" in url:
@@ -153,6 +157,8 @@ def test_update_with_fake_network(tmp_path):
     assert data["locales"] == ["en", "es", "es-419"]
     assert data["sources"] == {"emojibase": "1.0.0", "cldr": "2.0.0"}
     assert builder.update(path, ["es"], current=data, fetch=fetch) == (False, "Los datos ya están al día.")
+    assert data["emojis"][0]["s"] == ["grinning", "grin_face"]
+    assert builder.update(path, ["es"], current=dict(data, schema=1), fetch=fetch)[0]  # old format: rebuilt
 
 
 def test_bundled_data_is_valid():

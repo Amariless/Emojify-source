@@ -14,7 +14,7 @@ def source_ids() -> set[str]:
     ids = set()
     for f in PKG.rglob("*.py"):
         for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
-            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_" and n.args
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("_", "N_") and n.args
                     and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
                 ids.add(n.args[0].value)
     return ids

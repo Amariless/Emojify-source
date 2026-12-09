@@ -32,6 +32,7 @@ class Emoji:
     tones: dict[Any, str] = field(default_factory=dict)  # tone (int or tuple) -> emoji
     emoticons: list[str] = field(default_factory=list)
     popularity: float = 0.0  # 0..1, from POPULAR
+    shortcodes: tuple[str, ...] = ()  # GitHub / Slack style, without colons: "sob", "+1"
 
     def with_tone(self, tone: int) -> str:
         if not tone or not self.tones:
@@ -64,6 +65,7 @@ class EmojiDB:
     locales: list[str]
     sources: dict[str, str]
     path: Path
+    schema: int = builder.SCHEMA  # older data lacks shortcodes until the next download
     by_char: dict[str, Emoji] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -106,9 +108,11 @@ def from_dict(data: dict[str, Any], path: Path) -> EmojiDB:
         # Interned: the same keywords repeat across hundreds of emojis, and the search index shares them.
         names = {loc: sys.intern(n) for loc, n in d["n"].items()}
         keywords = {loc: tuple(sys.intern(k) for k in ks) for loc, ks in d.get("k", {}).items()}
-        emojis.append(Emoji(d["e"], d["g"], float(d.get("v", 0)), order, names, keywords, tones, d.get("x", [])))
+        shortcodes = tuple(sys.intern(s) for s in d.get("s", []))
+        emojis.append(Emoji(d["e"], d["g"], float(d.get("v", 0)), order, names, keywords, tones, d.get("x", []),
+                            shortcodes=shortcodes))
     groups = [Group(g["id"], g["names"]) for g in data["groups"]]
-    return EmojiDB(emojis, groups, data["locales"], data.get("sources", {}), path)
+    return EmojiDB(emojis, groups, data["locales"], data.get("sources", {}), path, int(data.get("schema", 1)))
 
 
 def load() -> EmojiDB:

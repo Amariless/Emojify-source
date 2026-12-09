@@ -11,8 +11,9 @@ from PySide6.QtWidgets import (
 
 from ..config import Config
 from ..desktop import WINDOWS
-from .. import i18n
-from ..i18n import _
+from .. import extras, i18n
+from ..extras import KAOMOJI, SYMBOLS
+from ..i18n import N_, _
 from ..emojidata import TONE_SWATCHES, Emoji, EmojiDB
 from ..search import SearchIndex
 from ..state import State
@@ -31,6 +32,10 @@ NAV_KEYS = {Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Q
 
 # Views that are not emoji groups
 RECENTS, FAVORITES = "recents", "favorites"
+# Sections of the picker, each with its own categories (tabs above the grid, Ctrl+Tab)
+EMOJI = "emoji"
+MODES = [EMOJI, KAOMOJI, SYMBOLS]
+PLACEHOLDERS = {EMOJI: N_("Buscar emoji…"), KAOMOJI: N_("Buscar kaomoji…"), SYMBOLS: N_("Buscar símbolo…")}
 
 
 class SearchField(QLineEdit):
@@ -186,7 +191,14 @@ class Picker(QWidget):
         self.cfg, self.st, self.db, self.index = cfg, st, db, index
         self.supported = supported
         self.emoji_family = emoji_family
-        self.view = RECENTS
+        self.sections = extras.sections()
+        self._extra_texts = set().union(*(sec.texts for sec in self.sections.values()))
+        self._extra_by_text = {e.char: e for sec in self.sections.values() for e in sec.items}
+        self._extra_index: dict[str, SearchIndex] = {}
+        self._extra_langs: tuple[str, ...] = ()
+        self.mode = EMOJI
+        self.views: dict[str, object] = {EMOJI: RECENTS, KAOMOJI: RECENTS, SYMBOLS: RECENTS}
+        self._tagging: tuple[Emoji, str, str] | None = None  # (item, its text, search to restore) while editing words
         self._pending: tuple[str, bool] | None = None  # (emoji, close) waiting for Enter to be released
         self._committing = False
         self.sticky = False  # stays open after inserting; focus loss no longer closes it
@@ -206,6 +218,18 @@ class Picker(QWidget):
         self._placing = False
         self._moved_timer = QTimer(self, singleShot=True, interval=400, timeout=self._report_move)
         self.apply_config()
+
+    @property
+    def view(self) -> object:
+        return self.views[self.mode]
+
+    @view.setter
+    def view(self, value: object) -> None:
+        self.views[self.mode] = value
+
+    @property
+    def cat_buttons(self) -> dict[object, QToolButton]:
+        return self.cat_buttons_by_mode[self.mode]
 
     # -- construction ---------------------------------------------------------
 
@@ -250,8 +274,23 @@ class Picker(QWidget):
         root.addLayout(header)
 
         title_row = QHBoxLayout()
+        title_row.setSpacing(2)
         self.title = QLabel(self)
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         title_row.addWidget(self.title, 1)
+        self.mode_buttons: dict[str, QToolButton] = {}
+        for mode, label in ((EMOJI, _("Emojis")), (KAOMOJI, _("Kaomoji")), (SYMBOLS, _("Símbolos"))):
+            b = QToolButton(self)
+            b.setText(label)
+            b.setCheckable(True)
+            b.setChecked(mode == EMOJI)
+            b.setAutoRaise(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setProperty("modeTab", True)
+            b.setToolTip(_("Cambiar de apartado: Ctrl+Tab"))
+            b.clicked.connect(lambda _=False, m=mode: self.set_mode(m))
+            self.mode_buttons[mode] = b
+            title_row.addWidget(b)
         root.addLayout(title_row)
 
         self.tone_popup = TonePopup(self)
@@ -287,22 +326,36 @@ class Picker(QWidget):
         preview.addLayout(names, 1)
         root.addLayout(preview)
 
-        cats = QHBoxLayout()
-        cats.setSpacing(2)
-        self.cat_buttons: dict[object, QToolButton] = {}
-        entries: list[tuple[object, str, str]] = [
-            (RECENTS, "recent", _("Recientes")), (FAVORITES, "favorites", _("Favoritos")),
-        ]
-        entries += [(i, icons.GROUP_ICONS.get(g.id, "symbols"), g.name([i18n.current(), *self.cfg.general.languages]))
-                    for i, g in enumerate(self.db.groups)]
-        self.cat_icons: dict[object, str] = {}
-        for view, icon_name, tip in entries:
-            btn = self._tool_button("", tip, checkable=True)
-            self.cat_icons[view] = icon_name
-            btn.clicked.connect(lambda _=False, v=view: self.show_view(v))
-            self.cat_buttons[view] = btn
-            cats.addWidget(btn)
-        root.addLayout(cats)
+        # One category bar per section; only the current one is visible.
+        self.cat_bars: dict[str, QWidget] = {}
+        self.cat_buttons_by_mode: dict[str, dict[object, QToolButton]] = {}
+        self.cat_icons: dict[tuple[str, object], str | None] = {}  # None: the button shows a glyph instead
+        for mode in MODES:
+            bar = QWidget(self)
+            cats = QHBoxLayout(bar)
+            cats.setContentsMargins(0, 0, 0, 0)
+            cats.setSpacing(2)
+            entries: list[tuple[object, str | None, str]] = [
+                (RECENTS, "recent", _("Recientes")), (FAVORITES, "favorites", _("Favoritos")),
+            ]
+            if mode == EMOJI:
+                entries += [(i, icons.GROUP_ICONS.get(g.id, "symbols"),
+                             g.name([i18n.current(), *self.cfg.general.languages])) for i, g in enumerate(self.db.groups)]
+            else:
+                entries += [(i, None, _(g.title)) for i, g in enumerate(self.sections[mode].groups)]
+            buttons: dict[object, QToolButton] = {}
+            for view, icon_name, tip in entries:
+                btn = self._tool_button("", tip, checkable=True)
+                if icon_name is None:
+                    btn.setText(self.sections[mode].groups[int(view)].icon)  # type: ignore[call-overload]
+                self.cat_icons[(mode, view)] = icon_name
+                btn.clicked.connect(lambda _=False, v=view: self.show_view(v))
+                buttons[view] = btn
+                cats.addWidget(btn)
+            self.cat_bars[mode] = bar
+            self.cat_buttons_by_mode[mode] = buttons
+            bar.setVisible(mode == EMOJI)
+            root.addWidget(bar)
 
     def _tool_button(self, text: str, tip: str, checkable: bool = False) -> QToolButton:
         btn = QToolButton(self)
@@ -321,13 +374,20 @@ class Picker(QWidget):
         self.colors = c = theme.colors(w.theme, w.blur and kwindoweffects.blur_available())
         self.grid.configure(self.emoji_family, w.emoji_size, w.columns, w.rows, c)
         self.grid.delegate.favorites = set(self.st.favorites)
+        self._apply_grid_layout()
 
         emoji_font = QFont(self.emoji_family)
         emoji_font.setPixelSize(18)
         self.tone_btn.setFont(emoji_font)
+        glyph_font = QFont()
+        glyph_font.setPixelSize(17)
         dpr = self.devicePixelRatioF()
-        for view, btn in self.cat_buttons.items():
-            btn.setIcon(icons.icon(self.cat_icons[view], c.muted, c.accent, 20, max(dpr, 2.0)))
+        for (mode, view), icon_name in self.cat_icons.items():
+            btn = self.cat_buttons_by_mode[mode][view]
+            if icon_name is None:
+                btn.setFont(emoji_font if self.sections[mode].groups[int(view)].icon_is_emoji else glyph_font)  # type: ignore[call-overload]
+                continue
+            btn.setIcon(icons.icon(icon_name, c.muted, c.accent, 20, max(dpr, 2.0)))
             btn.setIconSize(icons.icon_size(20))
         for btn, name in ((self.gear_btn, "settings"), (self.close_btn, "close")):
             btn.setIcon(icons.icon(name, c.muted, c.accent, 20, max(dpr, 2.0)))
@@ -344,14 +404,11 @@ class Picker(QWidget):
             self.search.removeAction(self._search_action)
         self._search_action = self.search.addAction(icons.icon("search", c.muted, None, 16, max(dpr, 2.0)),
                                                     QLineEdit.ActionPosition.LeadingPosition)
-        big = QFont(self.emoji_family)
-        big.setPixelSize(34)
-        self.preview_emoji.setFont(big)
         self.tone_btn.setText(TONE_SWATCHES[self.cfg.general.skin_tone])
         langs = self.cfg.general.languages
         for i, g in enumerate(self.db.groups):
-            if i in self.cat_buttons:
-                self.cat_buttons[i].setToolTip(g.name([i18n.current(), *langs]).capitalize())
+            if i in self.cat_buttons_by_mode[EMOJI]:
+                self.cat_buttons_by_mode[EMOJI][i].setToolTip(g.name([i18n.current(), *langs]).capitalize())
 
         def rgba(col: QColor) -> str:
             return f"rgba({col.red()},{col.green()},{col.blue()},{col.alphaF():.3f})"
@@ -367,6 +424,8 @@ class Picker(QWidget):
             QToolButton {{ border: none; border-radius: 8px; background: transparent; padding: 0; }}
             QToolButton:hover {{ background: {rgba(c.hover)}; }}
             QToolButton:checked {{ background: {rgba(c.selected)}; }}
+            QToolButton[modeTab="true"] {{ padding: 3px 9px; border-radius: 7px; color: {rgba(c.muted)}; }}
+            QToolButton[modeTab="true"]:checked {{ color: {rgba(c.text)}; font-weight: 600; }}
             QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
             QScrollBar::handle:vertical {{ background: {rgba(c.border)}; border-radius: 3px; min-height: 24px; }}
             QScrollBar::handle:vertical:hover {{ background: {rgba(c.muted)}; }}
@@ -381,6 +440,37 @@ class Picker(QWidget):
         self.preview_name.setStyleSheet("font-weight: 600;")
         self.adjustSize()
         self.update()
+
+    def _apply_grid_layout(self) -> None:
+        """Cells and preview font of the current section: emojis, wide kaomoji or text symbols."""
+        w = self.cfg.window
+        text_family = QApplication.font().family()
+        big = QFont(self.emoji_family if self.mode == EMOJI else text_family)
+        big.setPixelSize(34 if self.mode == EMOJI else 30)
+        self.preview_emoji.setFont(big)
+        self.preview_emoji.setVisible(self.mode != KAOMOJI)
+        if self.mode == EMOJI:
+            self.grid.use_cells(self.emoji_family, round(w.emoji_size * 0.82), w.columns)
+        elif self.mode == SYMBOLS:
+            self.grid.use_cells(text_family, round(w.emoji_size * 0.66), w.columns)
+        else:
+            self.grid.use_cells(text_family, max(13, round(w.emoji_size * 0.44)), max(2, w.columns // 3))
+
+    def set_mode(self, mode: str) -> None:
+        """Switch between emojis, kaomoji and symbols; the search text is kept."""
+        self._finish_tagging(False)
+        for m, b in self.mode_buttons.items():
+            b.setChecked(m == mode)
+        if mode == self.mode:
+            return
+        self.mode = mode
+        for m, bar in self.cat_bars.items():
+            bar.setVisible(m == mode)
+        if mode != EMOJI and self.view == RECENTS and not self._extra_items(self.st.recents_extra):
+            self.view = 0  # nothing used yet: start on the first category, not on an empty list
+        self.search.setPlaceholderText(_(PLACEHOLDERS[mode]))
+        self._apply_grid_layout()
+        self.refresh()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
@@ -410,6 +500,8 @@ class Picker(QWidget):
         self.sticky = not self.cfg.general.close_on_select
         self.passive = False
         self._set_caption("")
+        self._finish_tagging(False)
+        self.set_mode(EMOJI)
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
@@ -537,6 +629,8 @@ class Picker(QWidget):
         out = []
         seen: set[str] = set()
         for ch in chars:
+            if ch in self._extra_texts:
+                continue  # a kaomoji or symbol among the favorites
             e = self.db.find(ch)
             if e is not None and (ch in self.supported or e.char in self.supported):
                 text = ch if ch in self.supported else e.char
@@ -545,9 +639,25 @@ class Picker(QWidget):
                     out.append((e, text))
         return out
 
+    def _extra_items(self, texts: list[str]) -> list[tuple[Emoji | None, str]]:
+        """Kaomoji or symbols of the current section among `texts`, in that order."""
+        section = self.sections.get(self.mode)
+        return [(self._extra_by_text[t], t) for t in texts if section and t in section.texts]
+
+    def _section_index(self, mode: str) -> SearchIndex:
+        langs = tuple(self.cfg.general.languages)
+        if langs != self._extra_langs:
+            self._extra_index.clear()
+            self._extra_langs = langs
+        index = self._extra_index.get(mode)
+        if index is None:
+            index = self._extra_index[mode] = SearchIndex(self.sections[mode].items, list(langs), self.st.custom_words)
+        return index
+
     def show_view(self, view: object) -> None:
+        self._finish_tagging(False)
         self.view = view
-        if isinstance(view, int):
+        if isinstance(view, int) and self.mode == EMOJI:
             self.st.last_category = view
         if self.search.text():
             self.search.clear()  # triggers refresh
@@ -555,18 +665,29 @@ class Picker(QWidget):
             self.refresh()
 
     def refresh(self) -> None:
+        if self._tagging is not None:
+            return  # the search box holds the words being edited
         self.tone_popup.hide()
         query = self.search.text()
         if query:
             log("search", query)
         langs = self.cfg.general.languages
         empty_msg = ""
-        if query.strip():
-            boost = {e: n for ch, n in self.st.counts.items() if (e := self.db.find(ch))}
+        if self.mode != EMOJI:
+            items, checked, empty_msg = self._extra_view(query)
+        elif query.strip():
+            boost: dict = {}
+            for ch, n in self.st.scores().items():  # tone variants add up on their base emoji
+                if (e := self.db.find(ch)) is not None:
+                    boost[e] = boost.get(e, 0.0) + n
             results = [e for e in self.index.search(query, boost=boost, limit=600) if e.char in self.supported]
             items = [(e, self._tone(e)) for e in results]
             self.title.setText((_("1 resultado") if len(items) == 1 else _("{n} resultados")).format(n=len(items)))
             empty_msg = _("Sin resultados para «{query}»").format(query=query.strip())
+            if not items:
+                elsewhere = [_(self.sections[m].title) for m in (KAOMOJI, SYMBOLS) if self._section_index(m).search(query, limit=1)]
+                if elsewhere:
+                    empty_msg += "\n" + _("Hay resultados en {sections} (Ctrl+Tab)").format(sections=" · ".join(elsewhere))
             checked = None
         elif self.view == RECENTS:
             items = self._resolve(self.st.recents)
@@ -592,7 +713,30 @@ class Picker(QWidget):
         self.empty.setVisible(not items and bool(empty_msg))
         self._update_preview()
 
+    def _extra_view(self, query: str) -> tuple[list[tuple[Emoji | None, str]], object, str]:
+        """Items, checked category and empty-list message of the kaomoji / symbols section."""
+        section = self.sections[self.mode]
+        if query.strip():
+            scores = self.st.scores()
+            boost = {e: scores[t] for t in scores if (e := self._extra_by_text.get(t)) is not None}
+            items: list[tuple[Emoji | None, str]] = [
+                (e, e.char) for e in self._section_index(self.mode).search(query, boost=boost, limit=600)]
+            self.title.setText((_("1 resultado") if len(items) == 1 else _("{n} resultados")).format(n=len(items)))
+            return items, None, _("Sin resultados para «{query}»").format(query=query.strip())
+        if self.view == RECENTS:
+            self.title.setText(_("Recientes"))
+            return self._extra_items(self.st.recents_extra), RECENTS, _("Lo que uses aparecerá aquí.")
+        if self.view == FAVORITES:
+            self.title.setText(_("Favoritos"))
+            return (self._extra_items(self.st.favorites), FAVORITES,
+                    _("Aún no tienes favoritos.") + "\n" + _("Ctrl+D o clic derecho sobre un emoji para añadirlo."))
+        gi = int(self.view) if isinstance(self.view, int) else 0
+        self.title.setText(_(section.groups[gi].title))
+        return [(e, e.char) for e in section.items if e.group == gi], gi, ""
+
     def _update_preview(self) -> None:
+        if self._tagging is not None:
+            return  # shows how to edit the words instead
         item = self.grid.model_.item(self.grid.current_row())
         langs = self.cfg.general.languages
         if not item or item[0] is None:
@@ -601,17 +745,72 @@ class Picker(QWidget):
             self.preview_other.setText("")
             return
         e, text = item
-        self.preview_emoji.setText(text)
         primary = e.name(langs)
         fav = "  ★" if text in self.st.favorites or e.char in self.st.favorites else ""
         self.preview_name.setText(primary.capitalize() + fav)
         others = []
+        if self.mode == KAOMOJI:
+            others.append(text)  # the cell may be too narrow for all of it
+        else:
+            self.preview_emoji.setText(text)
         for loc in langs[1:]:
             n = e.names.get(loc)
             if n and n != primary and n not in others:
                 others.append(n)
+        if e.shortcodes:
+            others.append(f":{e.shortcodes[0]}:")
+        if self.mode == SYMBOLS:
+            others.append(extras.codepoints(text))
+        words = self.st.custom_words.get(e.char)
+        if words:
+            others.append("✎ " + ", ".join(words))
         self.preview_other.setText(" · ".join(others))
         self.preview_name.setToolTip(primary)
+        self.preview_other.setToolTip(" · ".join(others))
+
+    # -- the user's own words for an emoji (Ctrl+T) ------------------------------
+
+    def start_tagging(self, row: int | None = None) -> None:
+        """Edit the words that find the selected item: typed in the search box, comma separated."""
+        item = self.grid.model_.item(self.grid.current_row() if row is None else row)
+        if not item or item[0] is None:
+            return
+        e, text = item
+        self.tone_popup.hide()
+        self._tagging = (e, text, self.search.text())
+        self.search.blockSignals(True)
+        self.search.setText(", ".join(self.st.custom_words.get(e.char, [])))
+        self.search.blockSignals(False)
+        self.search.setPlaceholderText(_("Palabras separadas por comas"))
+        if self.mode != KAOMOJI:
+            self.preview_emoji.setText(text)
+        self.preview_name.setText(_("Palabras propias para {emoji}").format(emoji=text))
+        self.preview_other.setText(_("Enter guarda · Esc cancela · vacío las borra"))
+        self.title.setText(_("Palabras propias"))
+
+    def _finish_tagging(self, save: bool) -> None:
+        if self._tagging is None:
+            return
+        (e, text, query), self._tagging = self._tagging, None
+        if save:
+            words = list(dict.fromkeys(w.strip() for w in self.search.text().split(",") if w.strip()))
+            if words:
+                self.st.custom_words[e.char] = words
+            else:
+                self.st.custom_words.pop(e.char, None)
+            log("custom words", text, words)
+            self.index.set_custom(self.st.custom_words)
+            self._extra_index.clear()
+            self.state_changed.emit()
+        self.search.setPlaceholderText(_(PLACEHOLDERS[self.mode]))
+        self.search.blockSignals(True)
+        self.search.setText(query)
+        self.search.blockSignals(False)
+        self.refresh()
+        for row in range(self.grid.model_.rowCount()):
+            if self.grid.model_.item(row)[1] == text:  # type: ignore[index]
+                self.grid.select(row)
+                break
 
 
     # -- actions ----------------------------------------------------------------
@@ -695,6 +894,9 @@ class Picker(QWidget):
         self.insert.emit(text, close)
 
     def _clicked(self, row: int, modifiers: Qt.KeyboardModifier) -> None:
+        if self._tagging is not None:
+            self._finish_tagging(False)
+            return
         if self.tone_popup.isVisible():
             self.tone_popup.hide()
             return
@@ -713,10 +915,15 @@ class Picker(QWidget):
         menu.addAction(_("Copiar"), lambda: QGuiApplication.clipboard().setText(text))
         if e is not None:
             menu.addAction(_("Copiar nombre"), lambda: QGuiApplication.clipboard().setText(e.name(self.cfg.general.languages)))
-        if self.view == RECENTS and not self.search.text() and text in self.st.recents:
-            menu.addAction(_("Quitar de recientes"), lambda: (self.st.recents.remove(text), self.state_changed.emit(),
+            menu.addAction(_("Palabras propias… (Ctrl+T)"), lambda: self.start_tagging(row))
+        recents = self.st.recents if self.mode == EMOJI else self.st.recents_extra
+        if self.view == RECENTS and not self.search.text() and text in recents:
+            menu.addAction(_("Quitar de recientes"), lambda: (recents.remove(text), self.state_changed.emit(),
                                                            self.refresh()))
         menu.exec(pos)
+
+    def _cycle_mode(self, step: int) -> None:
+        self.set_mode(MODES[(MODES.index(self.mode) + step) % len(MODES)])
 
     def _cycle_view(self, step: int) -> None:
         views = list(self.cat_buttons)
@@ -755,6 +962,20 @@ class Picker(QWidget):
         ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
         if self.tone_popup.isVisible():
             return self.tone_popup.handle_key(ev)
+        if self._tagging is not None:
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                if not ev.isAutoRepeat():
+                    self._finish_tagging(True)
+                return True
+            if key == Qt.Key.Key_Escape:
+                self._finish_tagging(False)
+                return True
+            # Up/Down/Tab would leave the item being edited; the rest is typing in the box.
+            return key in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown,
+                           Qt.Key.Key_Tab, Qt.Key.Key_Backtab)
+        if ctrl and key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+            self._cycle_mode(-1 if key == Qt.Key.Key_Backtab or mods & Qt.KeyboardModifier.ShiftModifier else 1)
+            return True
         if key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and mods & Qt.KeyboardModifier.ShiftModifier:
             self._cycle_view(-1 if key == Qt.Key.Key_Left else 1)
             return True
@@ -769,7 +990,7 @@ class Picker(QWidget):
                     self._enter_down = True
                     self._choose(mods, from_key=True)
             return True
-        if key == Qt.Key.Key_Space and not self.search.text():
+        if key == Qt.Key.Key_Space and not self.search.text() and self.mode == EMOJI:
             self._show_tones()
             return True
         if key == Qt.Key.Key_Escape:
@@ -786,6 +1007,9 @@ class Picker(QWidget):
             return True
         if ctrl and key == Qt.Key.Key_D:
             self.toggle_favorite()
+            return True
+        if ctrl and key == Qt.Key.Key_T:
+            self.start_tagging()
             return True
         if ctrl and key == Qt.Key.Key_Comma:
             self.open_settings.emit()

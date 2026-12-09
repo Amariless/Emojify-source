@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QPersistentModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter
 from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..emojidata import Emoji
@@ -48,19 +48,24 @@ class EmojiDelegate(QStyledItemDelegate):
         super().__init__(view)
         self.view = view
         self.font = QFont()
-        self.cell = 44
+        self.cell = 44  # height of a cell (and width of an emoji cell)
+        self.size = QSize(44, 44)
         self.colors: Colors | None = None
         self.favorites: set[str] = set()
 
     def configure(self, family: str, emoji_px: int, colors: Colors) -> None:
-        self.font = QFont(family)
-        self.font.setPixelSize(round(emoji_px * 0.82))
-        self.font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
         self.cell = emoji_px + 14
         self.colors = colors
+        self.set_font(family, round(emoji_px * 0.82), QSize(self.cell, self.cell))
+
+    def set_font(self, family: str, px: int, size: QSize) -> None:
+        self.font = QFont(family)
+        self.font.setPixelSize(px)
+        self.font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        self.size = size
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> QSize:
-        return QSize(self.cell, self.cell)
+        return self.size
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> None:
         c = self.colors
@@ -82,6 +87,8 @@ class EmojiDelegate(QStyledItemDelegate):
         text = index.data(Qt.ItemDataRole.DisplayRole) or ""
         painter.setFont(self.font)
         painter.setPen(c.text if c else Qt.GlobalColor.black)
+        if self.size.width() > self.cell:  # wide cells (kaomoji): never spill into the neighbour
+            text = QFontMetrics(self.font).elidedText(text, Qt.TextElideMode.ElideRight, option.rect.width() - 12)
         painter.drawText(option.rect, Qt.AlignmentFlag.AlignCenter, text)
         if text in self.favorites and self.view.mark_favorites and c:
             # Filled star tucked inside the rounded corner of the cell (radius 9), clear of the border.
@@ -133,6 +140,12 @@ class EmojiGrid(QListView):
         scroll = self.verticalScrollBar().sizeHint().width()
         self.setFixedSize(columns * cell + scroll + 2, rows * cell + 2)
         self.columns = columns
+
+    def use_cells(self, family: str, px: int, per_row: int) -> None:
+        """Same grid size, other cells: `per_row` cells of the full width (kaomoji are wide)."""
+        size = QSize(self.columns * self.delegate.cell // per_row, self.delegate.cell)
+        self.delegate.set_font(family, px, size)
+        self.setGridSize(size)
 
     def set_items(self, items: list[tuple[Emoji | None, str]], select: int = 0) -> None:
         self.model_.set_items(items)
