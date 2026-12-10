@@ -3,9 +3,11 @@
 ## Sin publicar
 
 - **Kaomoji y símbolos** tienen su propio apartado: pestañas Emojis · Kaomoji · Símbolos arriba del
-  selector (o Ctrl+Tab). Hay unos 90 kaomoji por emoción y unos 250 símbolos (flechas, matemáticas,
-  monedas, fracciones, griego…). Los símbolos también aparecen si escribes su forma ASCII: `->` da →,
-  `<=` da ≤, `(c)` da ©, `1/2` da ½. Si buscas algo que solo está en otro apartado, el selector te lo dice.
+  selector (o Ctrl+Tab). Hay más de 300 kaomoji en 10 categorías (alegría, amor, vergüenza, tristeza,
+  enojo, sorpresa, dudas, saludos, acción y animales) y unos 860 símbolos (flechas, matemáticas, números,
+  monedas, puntuación, letras con acentos, signos, formas, adornos, líneas para cajas y griego). Los
+  símbolos también aparecen si escribes su forma ASCII: `->` da →, `<=` da ≤, `(c)` da ©, `1/2` da ½.
+  Si buscas algo que solo está en otro apartado, el selector te lo dice.
 - **Shortcodes de Discord y Slack:** `:sob:`, `+1`, `thumbsup` o `joy` encuentran el emoji. La vista
   previa muestra su shortcode.
 - **Palabras propias:** clic derecho en un emoji, «Palabras propias…» (o Ctrl+T), y escribe las palabras

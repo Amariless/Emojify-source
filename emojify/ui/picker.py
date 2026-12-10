@@ -348,6 +348,10 @@ class Picker(QWidget):
                 btn = self._tool_button("", tip, checkable=True)
                 if icon_name is None:
                     btn.setText(self.sections[mode].groups[int(view)].icon)  # type: ignore[call-overload]
+                if mode != EMOJI:  # more categories than emoji groups: share the bar's width
+                    btn.setMinimumWidth(22)
+                    btn.setMaximumWidth(16777215)
+                    btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
                 self.cat_icons[(mode, view)] = icon_name
                 btn.clicked.connect(lambda _=False, v=view: self.show_view(v))
                 buttons[view] = btn
@@ -379,13 +383,14 @@ class Picker(QWidget):
         emoji_font = QFont(self.emoji_family)
         emoji_font.setPixelSize(18)
         self.tone_btn.setFont(emoji_font)
-        glyph_font = QFont()
-        glyph_font.setPixelSize(17)
+        glyph_fonts = {mode: QFont() for mode in MODES}
+        glyph_fonts[SYMBOLS].setPixelSize(17)
+        glyph_fonts[KAOMOJI].setPixelSize(13)  # whole little faces: ^‿^, T_T, ┻━┻
         dpr = self.devicePixelRatioF()
         for (mode, view), icon_name in self.cat_icons.items():
             btn = self.cat_buttons_by_mode[mode][view]
             if icon_name is None:
-                btn.setFont(emoji_font if self.sections[mode].groups[int(view)].icon_is_emoji else glyph_font)  # type: ignore[call-overload]
+                btn.setFont(glyph_fonts[mode])
                 continue
             btn.setIcon(icons.icon(icon_name, c.muted, c.accent, 20, max(dpr, 2.0)))
             btn.setIconSize(icons.icon_size(20))
