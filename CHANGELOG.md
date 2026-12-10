@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 1.2.0
 
 - **Kaomoji y símbolos** tienen su propio apartado: pestañas Emojis · Kaomoji · Símbolos arriba del
   selector (o Ctrl+Tab). Hay más de 300 kaomoji en 10 categorías (alegría, amor, vergüenza, tristeza,
@@ -14,6 +14,8 @@
   con las que tú lo buscas, separadas por comas. Salen primero en los resultados.
 - **Lo reciente pesa más:** lo que usas a menudo ahora pierde la mitad de su peso cada 30 días sin usarlo,
   así lo que usas hoy sube antes que lo que usabas hace meses.
+- Con algunos estilos de ventana (como Darkly) a cada fila le faltaba una columna y quedaba un hueco a la
+  derecha. Ahora la cuadrícula siempre llena el ancho.
 
 ## 1.1.1
 
