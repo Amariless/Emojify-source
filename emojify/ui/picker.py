@@ -19,7 +19,7 @@ from ..search import SearchIndex
 from ..state import State
 from . import theme
 from .effects import kwindoweffects, rounded_region, shadow_pixmap
-from .grid import EmojiGrid
+from .grid import SCROLLBAR_MARGIN, SCROLLBAR_WIDTH, EmojiGrid
 from . import placement
 from . import icons
 from ..debug import log
@@ -300,7 +300,7 @@ class Picker(QWidget):
         self.grid.selectionModel().currentChanged.connect(lambda *_: self._update_preview())
         self.grid.activated_with.connect(self._clicked)
         self.grid.context_requested.connect(self._context_menu)
-        root.addWidget(self.grid, 0, Qt.AlignmentFlag.AlignHCenter)
+        root.addWidget(self.grid)
 
         self.empty = QLabel(self.grid)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -431,7 +431,7 @@ class Picker(QWidget):
             QToolButton:checked {{ background: {rgba(c.selected)}; }}
             QToolButton[modeTab="true"] {{ padding: 3px 9px; border-radius: 7px; color: {rgba(c.muted)}; }}
             QToolButton[modeTab="true"]:checked {{ color: {rgba(c.text)}; font-weight: 600; }}
-            QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+            QScrollBar:vertical {{ background: transparent; width: {SCROLLBAR_WIDTH}px; margin: {SCROLLBAR_MARGIN}px; }}
             QScrollBar::handle:vertical {{ background: {rgba(c.border)}; border-radius: 3px; min-height: 24px; }}
             QScrollBar::handle:vertical:hover {{ background: {rgba(c.muted)}; }}
             QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QPersistentModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter
+from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QPersistentModelIndex, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QResizeEvent
 from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..emojidata import Emoji
@@ -11,6 +11,7 @@ from . import icons
 from .theme import Colors
 
 EmojiRole = Qt.ItemDataRole.UserRole + 1
+SCROLLBAR_WIDTH, SCROLLBAR_MARGIN = 8, 2  # what the picker's stylesheet gives the scrollbar
 
 
 class EmojiModel(QAbstractListModel):
@@ -50,6 +51,7 @@ class EmojiDelegate(QStyledItemDelegate):
         self.font = QFont()
         self.cell = 44  # height of a cell (and width of an emoji cell)
         self.size = QSize(44, 44)
+        self.wide = False  # kaomoji: text wider than a square cell
         self.colors: Colors | None = None
         self.favorites: set[str] = set()
 
@@ -87,7 +89,7 @@ class EmojiDelegate(QStyledItemDelegate):
         text = index.data(Qt.ItemDataRole.DisplayRole) or ""
         painter.setFont(self.font)
         painter.setPen(c.text if c else Qt.GlobalColor.black)
-        if self.size.width() > self.cell:  # wide cells (kaomoji): never spill into the neighbour
+        if self.wide:  # wide cells (kaomoji): never spill into the neighbour
             text = QFontMetrics(self.font).elidedText(text, Qt.TextElideMode.ElideRight, option.rect.width() - 12)
         painter.drawText(option.rect, Qt.AlignmentFlag.AlignCenter, text)
         if text in self.favorites and self.view.mark_favorites and c:
@@ -137,15 +139,50 @@ class EmojiGrid(QListView):
         self.delegate.configure(family, emoji_px, colors)
         cell = self.delegate.cell
         self.setGridSize(QSize(cell, cell))
-        scroll = self.verticalScrollBar().sizeHint().width()
-        self.setFixedSize(columns * cell + scroll + 2, rows * cell + 2)
+        # The style's own scrollbar size can change once the picker's stylesheet applies; use ours.
+        # At least `columns` cells wide, wider if the window is (its category bar can be): the cells
+        # then share the extra width instead of leaving it empty on the right.
+        self._hint = QSize(columns * cell + SCROLLBAR_WIDTH + 2 * SCROLLBAR_MARGIN + 2, rows * cell + 2)
+        self.setMinimumWidth(self._hint.width())
+        self.setFixedHeight(self._hint.height())
+        self.updateGeometry()
         self.columns = columns
+        self.per_row = columns
+        self.delegate.wide = False
+
+    def sizeHint(self) -> QSize:
+        return getattr(self, "_hint", super().sizeHint())
 
     def use_cells(self, family: str, px: int, per_row: int) -> None:
-        """Same grid size, other cells: `per_row` cells of the full width (kaomoji are wide)."""
-        size = QSize(self.columns * self.delegate.cell // per_row, self.delegate.cell)
-        self.delegate.set_font(family, px, size)
-        self.setGridSize(size)
+        """Same grid size, other cells: `per_row` cells across the width (kaomoji are wide)."""
+        self.per_row = per_row
+        self.delegate.wide = per_row < self.columns
+        self.delegate.set_font(family, px, QSize(self.columns * self.delegate.cell // per_row, self.delegate.cell))
+        self._fit_cells()
+
+    def _fit_cells(self) -> None:
+        """Split the width the cells really get among `per_row` cells, so a row never wraps early
+        and leaves a gap on the right. QListView lays out as if the scrollbar were shown, reserving the
+        style's scrollbar extent, which differs between styles and changes when the stylesheet applies."""
+        extent = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, self.verticalScrollBar())
+        width = self.maximumViewportSize().width() - extent
+        if width <= 0:
+            width = self.columns * self.delegate.cell
+        # -1: QListView wraps once a cell reaches the last pixel column, not past the width.
+        size = QSize(max(1, (width - 1) // self.per_row), self.delegate.cell)
+        self.delegate.size = size
+        if self.gridSize() != size:
+            self.setGridSize(size)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "per_row"):
+            self._fit_cells()
+
+    def changeEvent(self, event: QEvent) -> None:  # the stylesheet changes the scrollbar extent
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.StyleChange and hasattr(self, "per_row"):
+            self._fit_cells()
 
     def set_items(self, items: list[tuple[Emoji | None, str]], select: int = 0) -> None:
         self.model_.set_items(items)
