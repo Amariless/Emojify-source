@@ -1,5 +1,22 @@
 # Cambios
 
+## Sin publicar
+
+- **Bienvenida:** la primera vez que se abre Emojify, una ventanita deja elegir idioma, tema, tono de piel,
+  dónde aparece el selector, si se cierra al elegir y si arranca al iniciar sesión.
+- **Tus textos:** nueva pestaña Textos para guardar lo que escribes a menudo (firmas, respuestas, tus propios
+  kaomoji). Ctrl+N o ＋ añade uno; clic derecho para editarlo o quitarlo. Se buscan como todo lo demás.
+- **Asa para mover la ventana:** una pequeña barra arriba del selector para arrastrarlo cómodamente.
+- **Palabras propias en Ajustes:** en General se ven todas, se cambian con doble clic y se quitan.
+- Los kaomoji tienen nombre en portugués, francés, alemán e italiano, y las categorías de kaomoji y
+  símbolos se encuentran en esos idiomas («chat», «Pfeil», «gatto»…).
+- Kaomoji y símbolos que tus fuentes no pueden dibujar ya no salen como cuadritos vacíos, y los símbolos
+  que se veían como emoji a color (☝ ⚡ ⚓) ya no aparecen en Símbolos.
+- El clic derecho sobre un emoji con tonos ofrece «Tono de piel… (Espacio)»; el tono elegido se recuerda
+  para ese emoji.
+- Linux, versión autónoma: usa los colores del tema de Plasma aunque estén escritos como `#rrggbb`
+  (Caelestia y similares), y los sigue si cambian.
+
 ## 1.2.0
 
 - **Kaomoji y símbolos** tienen su propio apartado: pestañas Emojis · Kaomoji · Símbolos arriba del

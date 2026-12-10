@@ -88,3 +88,28 @@ def supported(db: EmojiDB) -> set[str]:
     except OSError:
         pass
     return ok
+
+
+MISSING, COLOR = "missing", "color"
+
+
+def text_problems(texts: list[str], family: str, px: int = 24) -> dict[str, str]:
+    """Kaomoji / symbols the text font can't show properly: MISSING when some character has no
+    glyph in any installed font (it would be an empty box), COLOR when a character falls back to a
+    color emoji font. Texts drawn fine are left out."""
+    font = QFont(family)
+    font.setPixelSize(px)
+    out: dict[str, str] = {}
+    for text in texts:
+        layout = QTextLayout(text, font)
+        layout.beginLayout()
+        layout.createLine()
+        layout.endLayout()
+        for run in layout.glyphRuns():
+            if any(g == 0 for g in run.glyphIndexes()):
+                out[text] = MISSING
+                break
+            if "emoji" in run.rawFont().familyName().lower():
+                out[text] = COLOR
+        # (MISSING wins over COLOR: the loop stops at the first missing glyph)
+    return out

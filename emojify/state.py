@@ -19,6 +19,7 @@ class State:
     usage: dict[str, list[float]] = field(default_factory=dict)  # emoji -> [score, last use (epoch)]
     recents_extra: list[str] = field(default_factory=list)  # kaomoji and symbols, most recent first
     custom_words: dict[str, list[str]] = field(default_factory=dict)  # base emoji / kaomoji -> words of the user
+    texts: list[str] = field(default_factory=list)  # the user's saved texts (Textos tab), in their order
     favorites: list[str] = field(default_factory=list)
     last_category: int = 0
     last_update_check: float = 0.0
@@ -89,6 +90,8 @@ def load(path: Path = paths.STATE_FILE) -> State:
         st.custom_words = {str(k): [str(w) for w in v if isinstance(w, str) and w.strip()]
                            for k, v in words.items() if isinstance(v, list)}
         st.custom_words = {k: v for k, v in st.custom_words.items() if v}
+    if isinstance(data.get("texts"), list):
+        st.texts = list(dict.fromkeys(t for t in data["texts"] if isinstance(t, str) and t.strip()))
     if isinstance(data.get("favorites"), list):
         st.favorites = [e for e in data["favorites"] if isinstance(e, str)]
     if isinstance(data.get("last_category"), int):

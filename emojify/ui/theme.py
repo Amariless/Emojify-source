@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import configparser
+import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
@@ -73,3 +76,66 @@ def colors(mode: str = "system", translucent: bool = False) -> Colors:
         selected=_with_alpha(accent, 70 if dark else 55),
         border=_with_alpha(text, 30 if dark else 22),
     )
+
+
+def kdeglobals_path() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "kdeglobals"
+
+
+def _kde_color(value: str) -> QColor | None:
+    value = value.strip()
+    if value.startswith("#"):
+        c = QColor(value)
+        return c if c.isValid() else None
+    parts = value.split(",")
+    if len(parts) in (3, 4) and all(p.strip().isdigit() for p in parts):
+        return QColor(*(int(p) for p in parts))
+    return None
+
+
+def kde_palette(path: Path | None = None) -> QPalette | None:
+    """The palette of the Plasma color scheme in kdeglobals, read by us. The standalone Linux build
+    has no Plasma integration, and Qt's own fallback reader only understands "r,g,b" colors, so
+    schemes written as "#rrggbb" (Caelestia, matugen...) came out as Qt's default light grey."""
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    ini.optionxform = str  # type: ignore[assignment,method-assign]
+    try:
+        ini.read(path or kdeglobals_path(), encoding="utf-8")
+    except (configparser.Error, UnicodeDecodeError):
+        return None
+
+    def get(group: str, key: str) -> QColor | None:
+        section = f"Colors:{group}"
+        return _kde_color(ini.get(section, key, fallback="")) if ini.has_section(section) else None
+
+    roles = {
+        QPalette.ColorRole.Window: ("Window", "BackgroundNormal"),
+        QPalette.ColorRole.WindowText: ("Window", "ForegroundNormal"),
+        QPalette.ColorRole.Base: ("View", "BackgroundNormal"),
+        QPalette.ColorRole.AlternateBase: ("View", "BackgroundAlternate"),
+        QPalette.ColorRole.Text: ("View", "ForegroundNormal"),
+        QPalette.ColorRole.PlaceholderText: ("View", "ForegroundInactive"),
+        QPalette.ColorRole.Button: ("Button", "BackgroundNormal"),
+        QPalette.ColorRole.ButtonText: ("Button", "ForegroundNormal"),
+        QPalette.ColorRole.Highlight: ("Selection", "BackgroundNormal"),
+        QPalette.ColorRole.HighlightedText: ("Selection", "ForegroundNormal"),
+        QPalette.ColorRole.ToolTipBase: ("Tooltip", "BackgroundNormal"),
+        QPalette.ColorRole.ToolTipText: ("Tooltip", "ForegroundNormal"),
+        QPalette.ColorRole.Link: ("View", "ForegroundLink"),
+        QPalette.ColorRole.LinkVisited: ("View", "ForegroundVisited"),
+    }
+    colors = {role: get(*where) for role, where in roles.items()}
+    if any(colors[r] is None for r in (QPalette.ColorRole.Window, QPalette.ColorRole.WindowText,
+                                       QPalette.ColorRole.Highlight)):
+        return None  # no usable color scheme there
+    pal = QPalette()
+    for role, color in colors.items():
+        if color is not None:
+            pal.setColor(QPalette.ColorGroup.Active, role, color)
+            pal.setColor(QPalette.ColorGroup.Inactive, role, color)
+            pal.setColor(QPalette.ColorGroup.Disabled, role, color)
+    muted = get("Window", "ForegroundInactive")
+    if muted is not None:
+        for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+            pal.setColor(QPalette.ColorGroup.Disabled, role, muted)
+    return pal

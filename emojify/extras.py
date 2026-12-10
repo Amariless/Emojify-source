@@ -1,8 +1,8 @@
 """Kaomoji and symbols: the picker's other two sections, searchable like the emojis.
 
 Each entry becomes an `Emoji` (char = the text inserted), so the same search index, favorites,
-recents and custom words work for them. Names and keywords are Spanish and English; other
-search languages fall back to English.
+recents and custom words work for them. Names and keywords are Spanish and English here;
+extras_i18n.py adds Portuguese, French, German and Italian.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from .emojidata import Emoji
+from .extras_i18n import GROUP_WORDS, LANGS, NAMES
 from .i18n import N_
 
 KAOMOJI, SYMBOLS = "kaomoji", "symbols"
@@ -136,7 +137,7 @@ _KAOMOJI: list[tuple[ExtraGroup, str, str, list[tuple[str, ...]]]] = [
         ("(^_^;)", "gota de sudor", "sweat drop", "incómodo", "awkward"),
         ("(・_・ヾ", "rascándose", "scratching", "ups", "oops"),
         ("(>_<)", "ojos apretados", "squeezed eyes", "ups", "oops"),
-        ("(〃ω〃)", "sonrojo", "blush"),
+        ("(〃ω〃)", "sonrojo", "rosy cheeks"),
         ("(*/▽＼*)", "qué vergüenza", "so embarrassing"),
         ("(///￣ ￣///)", "muy apenado", "very embarrassed"),
         ("(｡>﹏<｡)", "apenadísimo", "flustered"),
@@ -591,7 +592,7 @@ _SYMBOLS: list[tuple[ExtraGroup, str, str, list[tuple[str, str, str, str]]]] = [
         ("⚥", "hermafrodita", "", "hermaphrodite"),
         ("☮", "paz", "", "peace"), ("☯", "yin yang", "", ""), ("☠", "calavera", "peligro", "skull"),
         ("♻", "reciclaje", "reciclar", "recycle"), ("♲", "reciclaje universal", "reciclar", "recycle"),
-        ("⚓", "ancla", "", "anchor"), ("☎", "teléfono", "", "phone"), ("☏", "teléfono blanco", "", "phone"),
+        ("☎", "teléfono", "", "phone"), ("☏", "teléfono blanco", "", "phone"),
         ("✆", "teléfono con ondas", "", "phone"),
         ("✉", "sobre", "correo carta", "mail envelope"), ("✂", "tijeras", "cortar", "scissors cut"),
         ("✎", "lápiz", "editar", "pencil edit"), ("✏", "lápiz inclinado", "editar", "pencil"),
@@ -679,12 +680,12 @@ _SYMBOLS: list[tuple[ExtraGroup, str, str, list[tuple[str, str, str, str]]]] = [
         ("♯", "sostenido", "música", "sharp music"),
         ("☀", "sol", "", "sun"), ("☁", "nube", "", "cloud"), ("☂", "paraguas", "lluvia", "umbrella"),
         ("☃", "muñeco de nieve", "", "snowman"), ("☄", "cometa", "", "comet"), ("☾", "luna", "", "moon"),
-        ("☽", "luna creciente", "", "moon"), ("⚡", "rayo", "", "lightning"), ("❄", "copo de nieve", "", "snowflake"),
+        ("☽", "luna creciente", "", "moon"), ("❄", "copo de nieve", "", "snowflake"),
         ("❅", "copo de nieve con contorno", "", "snowflake"), ("❆", "copo de nieve grueso", "", "snowflake"),
         ("☚", "mano señalando a la izquierda", "", "pointing hand"), ("☛", "mano señalando a la derecha", "", "pointing hand"),
         ("☜", "mano blanca señalando a la izquierda", "", "pointing hand"),
         ("☞", "mano blanca señalando a la derecha", "", "pointing hand"),
-        ("☝", "mano señalando arriba", "", "pointing hand"), ("☟", "mano señalando abajo", "", "pointing hand"),
+        ("☟", "mano señalando abajo", "", "pointing hand"),
         ("✝", "cruz latina", "", "latin cross"), ("✞", "cruz latina con sombra", "", "cross"),
         ("✠", "cruz de Malta", "", "maltese cross"), ("☦", "cruz ortodoxa", "", "orthodox cross"),
         ("☥", "anj", "egipto", "ankh"), ("☪", "luna y estrella", "", "star and crescent"),
@@ -734,22 +735,30 @@ def _english_name(text: str) -> str:
         return ""
 
 
+def _group_words(group: ExtraGroup) -> dict[str, tuple[str, ...]]:
+    """Category words in pt, fr, de and it, for every item of the category."""
+    parts = GROUP_WORDS.get(group.title, "").split("|")
+    return {lang: tuple(parts[i].split()) if i < len(parts) else () for i, lang in enumerate(LANGS)}
+
+
 @lru_cache(maxsize=1)
 def sections() -> dict[str, Section]:
     out: dict[str, Section] = {}
     kao = Section(KAOMOJI, N_("Kaomoji"), [g for g, *_rest in _KAOMOJI])
-    for gi, (_g, kw_es, kw_en, entries) in enumerate(_KAOMOJI):
+    for gi, (group, kw_es, kw_en, entries) in enumerate(_KAOMOJI):
+        words = _group_words(group)
         for entry in entries:
             text, es, en, more_es, more_en = (*entry, "", "")[:5]
-            kao.items.append(Emoji(text, gi, 0.0, len(kao.items), {"es": es, "en": en},
-                                   {"es": (*more_es.split(), *kw_es.split()), "en": (*more_en.split(), *kw_en.split())},
-                                   emoticons=[text]))
+            names = {"es": es, "en": en, **dict(zip(LANGS, NAMES.get(en, ())))}
+            keywords = {"es": (*more_es.split(), *kw_es.split()), "en": (*more_en.split(), *kw_en.split()), **words}
+            kao.items.append(Emoji(text, gi, 0.0, len(kao.items), names, keywords, emoticons=[text]))
     sym = Section(SYMBOLS, N_("Símbolos"), [g for g, *_rest in _SYMBOLS])
-    for gi, (_g, kw_es, kw_en, entries) in enumerate(_SYMBOLS):
+    for gi, (group, kw_es, kw_en, entries) in enumerate(_SYMBOLS):
+        words = _group_words(group)
         for text, es, more_es, more_en in entries:
             en = _english_name(text) or es
-            sym.items.append(Emoji(text, gi, 0.0, len(sym.items), {"es": es, "en": en},
-                                   {"es": (*more_es.split(), *kw_es.split()), "en": (*more_en.split(), *kw_en.split())},
+            keywords = {"es": (*more_es.split(), *kw_es.split()), "en": (*more_en.split(), *kw_en.split()), **words}
+            sym.items.append(Emoji(text, gi, 0.0, len(sym.items), {"es": es, "en": en}, keywords,
                                    emoticons=[text, *ASCII_FORMS.get(text, [])]))
     for section in (kao, sym):
         section.texts = {e.char for e in section.items}

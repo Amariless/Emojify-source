@@ -20,7 +20,7 @@ from .debug import install_error_log, log
 from .desktop import WINDOWS, backend as desk
 from .i18n import _
 from .search import SearchIndex
-from .ui import fontcheck
+from .ui import fontcheck, theme
 from .ui.effects import kwindoweffects
 from .ui.picker import EMOJI, Picker
 
@@ -99,7 +99,8 @@ class EmojifyApp(QObject):
     def __init__(self, qapp: QApplication) -> None:
         super().__init__()
         self.qapp = qapp
-        self.cfg = config.load() if paths.CONFIG_FILE.exists() else config.first_run()
+        self.first_run = not paths.CONFIG_FILE.exists()  # shows the welcome window
+        self.cfg = config.load() if not self.first_run else config.first_run()
         i18n.set_language(self.cfg.general.ui_language)
         self.st = state.load()
         self.db = emojidata.load()
@@ -147,6 +148,10 @@ class EmojifyApp(QObject):
 
         self.tray: QSystemTrayIcon | None = None
         self._sync_tray()
+        if STANDALONE_LINUX:
+            # No Plasma integration in the standalone build: follow kdeglobals ourselves.
+            self._kde_watch = QFileSystemWatcher([str(theme.kdeglobals_path())], self)
+            self._kde_watch.fileChanged.connect(self._kdeglobals_changed)
         # Follow Plasma theme / accent changes live.
         qapp.paletteChanged.connect(lambda _p: QTimer.singleShot(50, self.picker.apply_config))
         qapp.styleHints().colorSchemeChanged.connect(lambda _s: QTimer.singleShot(50, self.picker.apply_config))
@@ -163,6 +168,11 @@ class EmojifyApp(QObject):
         self._update_timer.start()
         QTimer.singleShot(60_000, self._maybe_check_updates)
         QTimer.singleShot(0, self.setup_desktop)
+
+    def _kdeglobals_changed(self, path: str) -> None:
+        if path not in self._kde_watch.files():
+            self._kde_watch.addPath(path)  # Plasma replaces the file, which drops the watch
+        use_kde_palette(self.qapp)
 
     def _make_picker(self) -> Picker:
         picker = Picker(self.cfg, self.st, self.db, self.index, self.supported, self.family)
@@ -348,6 +358,20 @@ class EmojifyApp(QObject):
             desk.notify("Emojify", message)
 
     # -- settings / config --------------------------------------------------------
+
+    def show_welcome(self) -> None:
+        from .ui.welcome import WelcomeWindow
+
+        self.picker.dismiss()
+        if getattr(self, "_welcome", None) is None:
+            self._welcome = WelcomeWindow(self)
+        self._welcome.show()
+        self._welcome.raise_()
+        self._welcome.activateWindow()
+
+    def welcome_closed(self) -> None:
+        log("welcome closed")
+        QTimer.singleShot(0, lambda: setattr(self, "_welcome", None))
 
     def show_settings(self) -> None:
         from .ui.settings import SettingsWindow
@@ -598,6 +622,15 @@ class EmojifyApp(QObject):
             self.show_picker(self.target_class)
 
 
+STANDALONE_LINUX = not WINDOWS and bool(getattr(sys, "frozen", False))
+
+
+def use_kde_palette(qapp: QApplication) -> None:
+    pal = theme.kde_palette()
+    if pal is not None and pal != qapp.palette():
+        qapp.setPalette(pal)
+
+
 def run_daemon(show: str = "") -> int:
     """`show` is "", "picker", "settings" or "welcome"."""
     install_error_log()
@@ -612,6 +645,8 @@ def run_daemon(show: str = "") -> int:
     if getattr(sys, "frozen", False):
         # PyInstaller's path to our Qt plugins: Qt has read it; the apps we open must not inherit it.
         os.environ.pop("QT_PLUGIN_PATH", None)
+    if STANDALONE_LINUX:
+        use_kde_palette(qapp)
     qapp.setApplicationName(APP_ID)  # no display name: Qt would append it to the picker's title
     qapp.setApplicationVersion(__version__)
     qapp.setDesktopFileName(APP_ID)
@@ -645,7 +680,9 @@ def run_daemon(show: str = "") -> int:
         app = EmojifyApp(qapp)
         dbus_obj = Bus(app)
         bus.registerObject(DBUS_PATH, DBUS_INTERFACE, dbus_obj, QDBusConnection.RegisterOption.ExportAllSlots)
-    if show == "welcome":
+    if app.first_run and show != "settings":
+        QTimer.singleShot(600, app.show_welcome)  # first start: set the basics
+    elif show == "welcome":
         QTimer.singleShot(500, lambda: desk.notify(_("Emojify está activo"), _("Pulsa {key} en cualquier app para elegir un emoji.")
                                                     .format(key=app.cfg.general.shortcut.replace("Meta", "Win"))))
     elif show == "picker":

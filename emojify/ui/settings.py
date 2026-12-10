@@ -10,7 +10,8 @@ from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QKeyEvent, QKeySequence, QPaintEvent
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QKeySequenceEdit, QLabel, QListWidget, QListWidgetItem,
-    QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+    QWidget,
 )
 
 from .. import __version__, builder, config, i18n, paths, state
@@ -366,6 +367,76 @@ class SettingsWindow(CardMixin, QWidget):
         h.addWidget(self._spin(0, 200, "general", "recents_max"))
         h.addWidget(clear)
         self._row(_("Recientes a guardar"), row)
+
+        self._section(_("Palabras propias"))
+        self._build_custom_words()
+
+    def _build_custom_words(self) -> None:
+        """The words the user added to emojis and kaomoji (Ctrl+T in the picker). Saved at once."""
+        st = self.app.st
+        tree = QTreeWidget()
+        tree.setColumnCount(2)
+        tree.setHeaderHidden(True)
+        tree.setRootIsDecorated(False)
+        tree.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed
+                             | QAbstractItemView.EditTrigger.SelectedClicked)
+        emoji_font = tree.font()
+        emoji_font.setFamily(emoji_family())
+        emoji_font.setPixelSize(20)
+        for item, words in sorted(st.custom_words.items(), key=lambda kv: kv[1][0].lower()):
+            row = QTreeWidgetItem([item, ", ".join(words)])
+            row.setData(0, Qt.ItemDataRole.UserRole, item)
+            row.setFlags(row.flags() | Qt.ItemFlag.ItemIsEditable)
+            if self.app.db.find(item) is not None:
+                row.setFont(0, emoji_font)
+            tree.addTopLevelItem(row)
+        tree.resizeColumnToContents(0)
+        tree.setFixedHeight(min(240, max(40, tree.topLevelItemCount() * 32 + 6)))
+        tree.setColumnWidth(0, min(max(tree.columnWidth(0) + 16, 60), 200))
+        self._card.addWidget(tree)
+
+        def save() -> None:
+            st.custom_words = {}
+            for i in range(tree.topLevelItemCount()):
+                row = tree.topLevelItem(i)
+                words = list(dict.fromkeys(w.strip() for w in row.text(1).split(",") if w.strip()))
+                if words:
+                    st.custom_words[row.data(0, Qt.ItemDataRole.UserRole)] = words
+            self.app.index.set_custom(st.custom_words)
+            self.app.picker._extra_index.clear()
+            state.save(st)
+            self.app.picker.refresh()
+
+        def edited(row: QTreeWidgetItem, column: int) -> None:
+            if column == 0:  # only the words can change
+                tree.blockSignals(True)
+                row.setText(0, row.data(0, Qt.ItemDataRole.UserRole))
+                tree.blockSignals(False)
+                return
+            if not row.text(1).strip():
+                tree.takeTopLevelItem(tree.indexOfTopLevelItem(row))
+            save()
+
+        def remove() -> None:
+            for row in tree.selectedItems():
+                tree.takeTopLevelItem(tree.indexOfTopLevelItem(row))
+            save()
+
+        tree.itemChanged.connect(edited)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 6, 0, 4)
+        note = self._note(_("Doble clic en las palabras para cambiarlas. Para añadir, en el selector: Ctrl+T "
+                            "o clic derecho sobre un emoji. Se guarda al momento.") if st.custom_words else
+                          _("Aún no has añadido palabras. En el selector: Ctrl+T o clic derecho sobre un emoji, "
+                            "«Palabras propias…»."))
+        self._card.removeWidget(note)
+        buttons.addWidget(note, 1)
+        rm = QPushButton(_("Quitar"))
+        rm.clicked.connect(remove)
+        rm.setEnabled(bool(st.custom_words))
+        buttons.addWidget(rm, 0, Qt.AlignmentFlag.AlignTop)
+        self._card.addLayout(buttons)
+        tree.setVisible(bool(st.custom_words))
 
     def _build_insertion(self) -> None:
         i = self.draft.insertion

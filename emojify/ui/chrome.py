@@ -35,6 +35,10 @@ def stylesheet(c: theme.Colors) -> str:
         QListWidget#nav::item:hover {{ background: {rgba(c.hover)}; }}
         QListWidget#nav::item:selected {{ background: {rgba(c.selected)}; color: {rgba(c.text)}; }}
         QListWidget {{ background: transparent; border: none; outline: none; }}
+        QTreeWidget {{ background: transparent; border: none; outline: none; }}
+        QTreeWidget::item {{ padding: 4px 4px; border-radius: 6px; }}
+        QTreeWidget::item:hover {{ background: {rgba(c.hover)}; }}
+        QTreeWidget::item:selected {{ background: {rgba(c.selected)}; color: {rgba(c.text)}; }}
         QListWidget::item {{ padding: 3px 4px; border-radius: 6px; }}
         QListWidget::item:hover {{ background: {rgba(c.hover)}; }}
         QListWidget::item:selected {{ background: {rgba(c.selected)}; color: {rgba(c.text)}; }}
