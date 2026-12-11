@@ -51,6 +51,7 @@
  "Buscar kaomoji…": "Search kaomoji…",
  "Buscar símbolo…": "Search symbols…",
  "Cajas": "Boxes",
+ "Cambiar de apartado": "Switch section",
  "Cambiar de apartado: Ctrl+Tab": "Switch section: Ctrl+Tab",
  "Cambiar de categoría": "Change category",
  "Cambios sin guardar": "Unsaved changes",
@@ -276,7 +277,6 @@
  "Tono de piel por defecto": "Default skin tone",
  "Tono de piel… (Espacio)": "Skin tone… (Space)",
  "Tristeza": "Sadness",
- "Trucos: Ctrl+Tab cambia entre emojis, kaomoji, símbolos y tus textos · Ctrl+D añade a favoritos · Espacio elige el tono de un emoji.": "Tips: Ctrl+Tab switches between emojis, kaomoji, symbols and your texts · Ctrl+D adds to favorites · Space picks an emoji’s skin tone.",
  "Ucraniano": "Ukrainian",
  "Una vez al día, en segundo plano. Un fallo de red no afecta a la app.": "Once a day, in the background. A network failure does not affect the app.",
  "Una vez al día; solo avisa una vez por versión.": "Once a day; it only tells you once per version.",
@@ -291,7 +291,6 @@
  "vacío lo borra": "empty deletes it",
  "{n} emojis nuevos disponibles.": "{n} new emojis available.",
  "{n} resultados": "{n} results",
- "¡Hola! 👋": "Hi! 👋",
  "«{action}» ({component}) ya no usa {key}; le queda: {rest}": "“{action}” ({component}) no longer uses {key}; it keeps: {rest}",
  "¿Borrar los recientes y el conteo de uso? Los favoritos se conservan.": "Clear the recent emojis and usage counts? Favorites are kept.",
  "Última categoría vista": "Last category viewed"

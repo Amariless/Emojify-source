@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Callable
 
 from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QKeyEvent, QKeySequence, QPaintEvent
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeyEvent, QKeySequence, QPaintEvent
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QKeySequenceEdit, QLabel, QListWidget, QListWidgetItem,
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
@@ -20,7 +20,7 @@ from ..i18n import _
 from ..emojidata import TONE_SWATCHES
 from . import icons, theme
 from .fontcheck import emoji_family
-from .chrome import SHADOW, CardDialog, CardMixin, ResizeGrip, Switch, TitleBar, stylesheet
+from .chrome import SHADOW, CardDialog, CardMixin, ResizeGrip, Switch, TitleBar, keycap, stylesheet
 from .picker import TONE_NAMES
 
 if TYPE_CHECKING:
@@ -294,8 +294,7 @@ class SettingsWindow(CardMixin, QWidget):
         sb.setValue(getattr(getattr(self.draft, section), key))
         sb.setSuffix(suffix)
         sb.valueChanged.connect(self._set(section, key))
-        sb.setMinimumWidth(110)
-        sb.setFixedHeight(32)
+        sb.setFixedSize(110, 32)
         return sb
 
     # pages
@@ -311,13 +310,18 @@ class SettingsWindow(CardMixin, QWidget):
         ui.currentIndexChanged.connect(lambda _i: self._set("general", "ui_language")(ui.currentData()))
         ui.setMinimumWidth(230)
         ui.setFixedHeight(32)
-        self._row(_("Idioma de la interfaz"), ui, _("Los nombres de los emojis siguen los idiomas de búsqueda.")
-                  + ("" if i18n.current() == "en" else " · Language"), icon="language")
+        title = _("Idioma de la interfaz")
+        if i18n.current() != "en":  # the globe and the English word help whoever can't read this language
+            title += f' <span style="color:{self.colors.muted.name()}">· Language</span>'
+        self._row(title, ui, _("Los nombres de los emojis siguen los idiomas de búsqueda."), icon="language")
 
         self._section(_("Atajo"))
         seq = QKeySequenceEdit(QKeySequence(g.shortcut))
         seq.setMaximumSequenceLength(1)
         seq.setClearButtonEnabled(True)
+        for act in seq.findChildren(QAction):  # Qt's own clear icon ignores the theme
+            if act.objectName() == "_q_qlineeditclearaction":
+                act.setIcon(icons.icon("close", self.colors.muted, self.colors.text, 14))
         seq.setMinimumWidth(200)
         seq.keySequenceChanged.connect(
             lambda ks: self._set("general", "shortcut")(ks.toString(QKeySequence.SequenceFormat.PortableText)))
@@ -596,13 +600,31 @@ class SettingsWindow(CardMixin, QWidget):
             (_("Flechas, RePág, AvPág"), _("Moverse por los emojis")),
             (_("Espacio"), _("Elegir el tono de piel del emoji (con la búsqueda vacía)")),
             (_("Tab, Shift+← / →"), _("Cambiar de categoría")),
+            ("Ctrl+Tab", _("Cambiar de apartado")),
             ("Ctrl+D", _("Añadir o quitar de favoritos")),
+            ("Ctrl+N", _("Nuevo texto")),
             ("Ctrl+0 … 5", _("Tono de piel por defecto")),
             ("Ctrl+,", _("Ajustes")),
             ("Esc", _("Borrar la búsqueda; otra vez, cerrar")),
         ]
         for combo, what in keys:
-            self._row(combo, QLabel(what))
+            if self._card.count():
+                sep = QFrame()
+                sep.setObjectName("separator")
+                self._card.addWidget(sep)
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 7, 0, 7)
+            h.setSpacing(12)
+            cell = QWidget()
+            cell.setFixedWidth(200)
+            QHBoxLayout(cell).addWidget(keycap(combo), 0, Qt.AlignmentFlag.AlignLeft)
+            cell.layout().setContentsMargins(0, 0, 0, 0)
+            h.addWidget(cell)
+            label = QLabel(what)
+            label.setWordWrap(True)
+            h.addWidget(label, 1)
+            self._card.addWidget(row)
 
         self._section(_("Créditos"))
         link = lambda url, text: f'<a href="{url}">{text}</a>'

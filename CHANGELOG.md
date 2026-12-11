@@ -14,6 +14,9 @@
   que se veían como emoji a color (☝ ⚡ ⚓) ya no aparecen en Símbolos.
 - El clic derecho sobre un emoji con tonos ofrece «Tono de piel… (Espacio)»; el tono elegido se recuerda
   para ese emoji.
+- **Retoques visuales:** desplegables con flecha propia; la fila de idioma lleva un globo y la palabra
+  «Language»; títulos de sección más sobrios en Ajustes; los atajos se muestran como teclas; la pestaña
+  Textos usa íconos propios, y el aviso de lista vacía queda centrado.
 - Linux, versión autónoma: usa los colores del tema de Plasma aunque estén escritos como `#rrggbb`
   (Caelestia y similares), y los sigue si cambian.
 

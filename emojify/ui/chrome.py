@@ -25,8 +25,9 @@ def stylesheet(c: theme.Colors) -> str:
         QWidget {{ color: {rgba(c.text)}; }}
         QLabel#muted {{ color: {rgba(c.muted)}; font-size: 9pt; }}
         QLabel#pageTitle {{ font-size: 15pt; font-weight: 600; }}
-        QLabel#sectionTitle {{ color: {rgba(c.muted)}; font-size: 9pt; font-weight: 600;
-            text-transform: uppercase; letter-spacing: 1px; padding-top: 6px; }}
+        QLabel#sectionTitle {{ font-weight: 600; padding: 10px 0 1px 2px; }}
+        QLabel#keycap {{ background: {rgba(c.hover)}; border: 1px solid {rgba(c.border)};
+            border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; font-size: 9pt; }}
         QLabel a {{ color: {rgba(c.accent)}; }}
         QFrame#card {{ background: {field}; border: 1px solid {rgba(c.border)}; border-radius: 10px; }}
         QFrame#separator {{ background: {rgba(c.border)}; max-height: 1px; min-height: 1px; border: none; }}
@@ -90,6 +91,13 @@ def stylesheet(c: theme.Colors) -> str:
         QToolTip {{ background: {rgba(c.window)}; color: {rgba(c.text)}; border: 1px solid {rgba(c.border)};
             border-radius: 6px; padding: 4px 8px; }}
     """
+
+
+def keycap(keys: str) -> QLabel:
+    """A key combination drawn like a key ("Ctrl+D")."""
+    label = QLabel(keys)
+    label.setObjectName("keycap")
+    return label
 
 
 class CardMixin:

@@ -9,14 +9,15 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QKeyEvent, QPaintEvent
-from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
+                               QWidget)
 
 from .. import i18n
 from ..desktop import WINDOWS
 from ..emojidata import TONE_SWATCHES
 from ..i18n import _
 from . import icons, theme
-from .chrome import SHADOW, CardMixin, Switch, TitleBar, stylesheet
+from .chrome import SHADOW, CardMixin, Switch, TitleBar, keycap, stylesheet
 from .picker import TONE_NAMES
 
 if TYPE_CHECKING:
@@ -54,7 +55,7 @@ class WelcomeWindow(CardMixin, QWidget):
         bar.close_clicked.connect(self.close)
         lay.addWidget(bar)
 
-        hello = QLabel(_("¡Hola! 👋"), body)
+        hello = QLabel(_("Emojify está activo"), body)
         hello.setObjectName("pageTitle")
         lay.addWidget(hello)
         key = cfg.general.shortcut.replace("Meta", "Win" if WINDOWS else "Meta")
@@ -96,11 +97,18 @@ class WelcomeWindow(CardMixin, QWidget):
         start.toggled.connect(lambda on: self._set(lambda: setattr(cfg.system, "autostart", on)))
         self._row(_("Abrir Emojify al iniciar sesión"), start)
 
-        tips = QLabel(_("Trucos: Ctrl+Tab cambia entre emojis, kaomoji, símbolos y tus textos · "
-                        "Ctrl+D añade a favoritos · Espacio elige el tono de un emoji."), body)
-        tips.setObjectName("muted")
-        tips.setWordWrap(True)
-        lay.addWidget(tips)
+        tips = QGridLayout()
+        tips.setContentsMargins(2, 2, 0, 2)
+        tips.setHorizontalSpacing(10)
+        tips.setVerticalSpacing(6)
+        for i, (keys, what) in enumerate((("Ctrl+Tab", _("Cambiar de apartado")), ("Ctrl+D", _("Añadir a favoritos")),
+                                          (_("Espacio"), _("Tono de piel")))):
+            tips.addWidget(keycap(keys), i, 0, Qt.AlignmentFlag.AlignLeft)
+            label = QLabel(what)
+            label.setObjectName("muted")
+            tips.addWidget(label, i, 1)
+        tips.setColumnStretch(1, 1)
+        lay.addLayout(tips)
 
         buttons = QHBoxLayout()
         more = QPushButton(_("Más ajustes…"), body)

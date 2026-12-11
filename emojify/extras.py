@@ -611,7 +611,7 @@ _SYMBOLS: list[tuple[ExtraGroup, str, str, list[tuple[str, str, str, str]]]] = [
         ("⌀", "diámetro", "", "diameter"), ("⌖", "posición", "objetivo", "position target"),
         ("⎈", "timón", "", "helm"), ("⏚", "tierra eléctrica", "", "earth ground"),
     ]),
-    (ExtraGroup(N_("Formas"), "■"), "forma", "shape", [
+    (ExtraGroup(N_("Formas"), "◇"), "forma", "shape", [
         ("✓", "visto", "check correcto hecho", "check tick done"), ("✔", "visto grueso", "check correcto", "check tick"),
         ("✗", "equis", "incorrecto no", "cross wrong"), ("✘", "equis gruesa", "incorrecto", "cross"),
         ("☐", "casilla vacía", "checkbox", "checkbox"), ("☑", "casilla marcada", "checkbox", "checked box"),

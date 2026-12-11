@@ -51,6 +51,7 @@
  "Buscar kaomoji…": "Pesquisar kaomoji…",
  "Buscar símbolo…": "Pesquisar símbolo…",
  "Cajas": "Caixas",
+ "Cambiar de apartado": "Mudar de seção",
  "Cambiar de apartado: Ctrl+Tab": "Mudar de secção: Ctrl+Tab",
  "Cambiar de categoría": "Mudar de categoria",
  "Cambios sin guardar": "Alterações não salvas",
@@ -276,7 +277,6 @@
  "Tono de piel por defecto": "Tom de pele padrão",
  "Tono de piel… (Espacio)": "Tom de pele… (Espaço)",
  "Tristeza": "Tristeza",
- "Trucos: Ctrl+Tab cambia entre emojis, kaomoji, símbolos y tus textos · Ctrl+D añade a favoritos · Espacio elige el tono de un emoji.": "Dicas: Ctrl+Tab alterna entre emojis, kaomoji, símbolos e seus textos · Ctrl+D adiciona aos favoritos · Espaço escolhe o tom de um emoji.",
  "Ucraniano": "Ucraniano",
  "Una vez al día, en segundo plano. Un fallo de red no afecta a la app.": "Uma vez por dia, em segundo plano. Uma falha de rede não afeta o app.",
  "Una vez al día; solo avisa una vez por versión.": "Uma vez por dia; avisa só uma vez por versão.",
@@ -291,7 +291,6 @@
  "vacío lo borra": "vazio o apaga",
  "{n} emojis nuevos disponibles.": "{n} novos emojis disponíveis.",
  "{n} resultados": "{n} resultados",
- "¡Hola! 👋": "Olá! 👋",
  "«{action}» ({component}) ya no usa {key}; le queda: {rest}": "«{action}» ({component}) não usa mais {key}; continua com: {rest}",
  "¿Borrar los recientes y el conteo de uso? Los favoritos se conservan.": "Limpar os recentes e a contagem de uso? Os favoritos são mantidos.",
  "Última categoría vista": "Última categoria vista"

@@ -355,10 +355,12 @@ class Picker(QWidget):
         self.grid.context_requested.connect(self._context_menu)
         root.addWidget(self.grid)
 
-        self.empty = QLabel(self.grid)
+        self.empty = QLabel(self.grid.viewport())
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
+        self.empty.setMargin(16)
         self.empty.hide()
+        QVBoxLayout(self.grid.viewport()).addWidget(self.empty)
 
         preview = QHBoxLayout()
         preview.setSpacing(10)
@@ -395,13 +397,14 @@ class Picker(QWidget):
                 entries += [(i, icons.GROUP_ICONS.get(g.id, "symbols"),
                              g.name([i18n.current(), *self.cfg.general.languages])) for i, g in enumerate(self.db.groups)]
             else:
-                entries += [(i, None, _(g.title)) for i, g in enumerate(self.sections[mode].groups)]
+                entries += [(i, "texts" if mode == TEXTS else None, _(g.title))
+                            for i, g in enumerate(self.sections[mode].groups)]
             buttons: dict[object, QToolButton] = {}
             for view, icon_name, tip in entries:
                 btn = self._tool_button("", tip, checkable=True)
                 if icon_name is None:
                     btn.setText(self.sections[mode].groups[int(view)].icon)  # type: ignore[call-overload]
-                if mode != EMOJI:  # more categories than emoji groups: share the bar's width
+                if mode in (KAOMOJI, SYMBOLS):  # more categories than emoji groups: share the bar's width
                     btn.setMinimumWidth(22)
                     btn.setMaximumWidth(16777215)
                     btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -410,10 +413,8 @@ class Picker(QWidget):
                 buttons[view] = btn
                 cats.addWidget(btn)
             if mode == TEXTS:
-                self.add_text_btn = self._tool_button("＋", _("Nuevo texto (Ctrl+N)"))
-                self.add_text_btn.setMinimumWidth(22)
-                self.add_text_btn.setMaximumWidth(16777215)
-                self.add_text_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+                cats.addStretch(1)
+                self.add_text_btn = self._tool_button("", _("Nuevo texto (Ctrl+N)"))
                 self.add_text_btn.clicked.connect(lambda: self.start_writing())
                 cats.addWidget(self.add_text_btn)
             self.cat_bars[mode] = bar
@@ -446,8 +447,6 @@ class Picker(QWidget):
         glyph_fonts = {mode: QFont() for mode in MODES}
         glyph_fonts[SYMBOLS].setPixelSize(17)
         glyph_fonts[KAOMOJI].setPixelSize(13)  # whole little faces: ^‿^, T_T, ┻━┻
-        glyph_fonts[TEXTS].setPixelSize(17)
-        self.add_text_btn.setFont(glyph_fonts[TEXTS])
         dpr = self.devicePixelRatioF()
         for (mode, view), icon_name in self.cat_icons.items():
             btn = self.cat_buttons_by_mode[mode][view]
@@ -456,7 +455,7 @@ class Picker(QWidget):
                 continue
             btn.setIcon(icons.icon(icon_name, c.muted, c.accent, 20, max(dpr, 2.0)))
             btn.setIconSize(icons.icon_size(20))
-        for btn, name in ((self.gear_btn, "settings"), (self.close_btn, "close")):
+        for btn, name in ((self.gear_btn, "settings"), (self.close_btn, "close"), (self.add_text_btn, "plus")):
             btn.setIcon(icons.icon(name, c.muted, c.accent, 20, max(dpr, 2.0)))
             btn.setIconSize(icons.icon_size(20))
         # Pin: tilted outline when free, upright pushed-in pin (accent) when pinned; no box.
@@ -779,7 +778,6 @@ class Picker(QWidget):
         self.grid.model_.locales = langs
         self.grid.set_items(items, 0)
         self.empty.setText(empty_msg)
-        self.empty.setGeometry(self.grid.rect())
         self.empty.setVisible(not items and bool(empty_msg))
         self._update_preview()
 
