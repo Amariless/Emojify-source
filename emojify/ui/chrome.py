@@ -49,6 +49,22 @@ def stylesheet(c: theme.Colors) -> str:
         QComboBox, QSpinBox, QLineEdit {{ min-height: 22px; max-height: 30px; }}
         QComboBox:hover, QSpinBox:hover, QLineEdit:hover, QPlainTextEdit:hover {{ border-color: {rgba(c.muted)}; }}
         QComboBox:focus, QSpinBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {rgba(c.accent)}; }}
+        QComboBox {{ padding-right: 30px; combobox-popup: 0; }}
+        QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 28px;
+            border: none; background: transparent; }}
+        QComboBox::down-arrow {{ image: url("{icons.file("chevron_down", c.muted)}"); width: 14px; height: 14px; }}
+        QComboBox::down-arrow:hover, QComboBox::down-arrow:on {{ image: url("{icons.file("chevron_down", c.text)}"); }}
+        QComboBox QAbstractItemView::item {{ min-height: 28px; padding: 0 8px; border-radius: 6px; }}
+        QComboBox QAbstractItemView::item:hover {{ background: {rgba(c.hover)}; }}
+        QComboBox QAbstractItemView::item:selected {{ background: {rgba(c.selected)}; color: {rgba(c.text)}; }}
+        QSpinBox {{ padding-right: 24px; }}
+        QSpinBox::up-button, QSpinBox::down-button {{ subcontrol-origin: border; width: 22px; border: none;
+            background: transparent; }}
+        QSpinBox::up-button {{ subcontrol-position: top right; margin: 3px 3px 0 0; }}
+        QSpinBox::down-button {{ subcontrol-position: bottom right; margin: 0 3px 3px 0; }}
+        QSpinBox::up-button:hover, QSpinBox::down-button:hover {{ background: {rgba(c.hover)}; border-radius: 4px; }}
+        QSpinBox::up-arrow {{ image: url("{icons.file("chevron_up", c.muted, 12)}"); width: 11px; height: 11px; }}
+        QSpinBox::down-arrow {{ image: url("{icons.file("chevron_down", c.muted, 12)}"); width: 11px; height: 11px; }}
         QComboBox QAbstractItemView {{ background: {rgba(c.window)}; border: 1px solid {rgba(c.border)};
             border-radius: 8px; padding: 4px; selection-background-color: {rgba(c.selected)}; outline: none; }}
         QPushButton {{ background: {rgba(c.hover)}; border: 1px solid {rgba(c.border)}; border-radius: 8px;

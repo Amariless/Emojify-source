@@ -15,7 +15,7 @@ from .. import i18n
 from ..desktop import WINDOWS
 from ..emojidata import TONE_SWATCHES
 from ..i18n import _
-from . import theme
+from . import icons, theme
 from .chrome import SHADOW, CardMixin, Switch, TitleBar, stylesheet
 from .picker import TONE_NAMES
 
@@ -71,12 +71,13 @@ class WelcomeWindow(CardMixin, QWidget):
         lay.addWidget(card)
 
         lang = QComboBox()
-        lang.addItem(_("Automático (idioma del sistema)"), "")
+        lang.addItem(_("Automático ({language})").format(language=i18n.UI_LANGUAGES[i18n.system_language()]), "")
         for code, name in i18n.UI_LANGUAGES.items():
             lang.addItem(name, code)
         lang.setCurrentIndex(max(0, lang.findData(cfg.general.ui_language)))
         lang.currentIndexChanged.connect(lambda _i: self._language(lang.currentData()))
-        self._row(_("Idioma"), lang)
+        # The globe and the English word help whoever can't read the current language.
+        self._row(_("Idioma"), lang, "" if i18n.current() == "en" else "Language", icon="language")
 
         self._row(_("Tema"), self._combo(THEMES, cfg.window.theme, self._theme))
         tone = QComboBox()
@@ -120,7 +121,7 @@ class WelcomeWindow(CardMixin, QWidget):
         self.adjustSize()
         self.update()
 
-    def _row(self, title: str, widget: QWidget, help_text: str = "") -> None:
+    def _row(self, title: str, widget: QWidget, help_text: str = "", icon: str = "") -> None:
         if self._rows.count():
             sep = QFrame()
             sep.setObjectName("separator")
@@ -128,6 +129,12 @@ class WelcomeWindow(CardMixin, QWidget):
         row = QWidget()
         h = QHBoxLayout(row)
         h.setContentsMargins(0, 7, 0, 7)
+        if icon:
+            pic = QLabel()
+            pic.setPixmap(icons.icon(icon, self.colors.text, size=22, dpr=max(2.0, self.devicePixelRatioF()))
+                          .pixmap(icons.icon_size(22)))
+            h.addWidget(pic, 0, Qt.AlignmentFlag.AlignVCenter)
+            h.addSpacing(4)
         texts = QVBoxLayout()
         texts.setSpacing(1)
         texts.addWidget(QLabel(title))

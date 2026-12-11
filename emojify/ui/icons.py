@@ -46,6 +46,8 @@ SVG: dict[str, str] = {
     "reset": f'<path d="M4 4.5v5h5" {_S}/><path d="M5.2 15a7.5 7.5 0 1 0 1.3-7.8L4 9.5" {_S}/>',
     "refresh": f'<path d="M20 4.5v5h-5" {_S}/><path d="M18.8 15a7.5 7.5 0 1 1-1.3-7.8L20 9.5" {_S}/>',
     "clear": f'<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5" {_S}/>',
+    "chevron_down": f'<path d="M6.5 9.5 12 15l5.5-5.5" {_S}/>',
+    "chevron_up": f'<path d="M6.5 14.5 12 9l5.5 5.5" {_S}/>',
     "open": f'<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" {_S}/>',
 }
 
@@ -86,6 +88,19 @@ def icon(name: str, color: QColor, active: QColor | None = None, size: int = 20,
         ic.addPixmap(hi, QIcon.Mode.Normal, QIcon.State.On)
         ic.addPixmap(hi, QIcon.Mode.Active, QIcon.State.On)
     return ic
+
+
+def file(name: str, color: QColor, size: int = 16) -> str:
+    """The icon as a PNG file (for stylesheets, which take images by path), drawn at 3x so it stays
+    sharp on any scale. Cached by name, color and size."""
+    from .. import paths
+
+    folder = paths.CACHE_DIR / "icons"
+    path = folder / f"{name}-{color.rgba():08x}-{size}.png"
+    if not path.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        _pixmap(name, color.rgba(), size, 3.0).save(str(path))
+    return path.as_posix()
 
 
 def icon_size(size: int = 20) -> QSize:

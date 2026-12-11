@@ -239,7 +239,7 @@ class SettingsWindow(CardMixin, QWidget):
         self._col.addWidget(card)
         self._card = box
 
-    def _row(self, title: str, widget: QWidget | None, help_text: str = "") -> None:
+    def _row(self, title: str, widget: QWidget | None, help_text: str = "", icon: str = "") -> None:
         if self._card.count():
             sep = QFrame()
             sep.setObjectName("separator")
@@ -247,6 +247,12 @@ class SettingsWindow(CardMixin, QWidget):
         row = QWidget()
         h = QHBoxLayout(row)
         h.setContentsMargins(0, 8, 0, 8)
+        if icon:
+            pic = QLabel()
+            pic.setPixmap(icons.icon(icon, self.colors.text, size=22, dpr=max(2.0, self.devicePixelRatioF()))
+                          .pixmap(icons.icon_size(22)))
+            h.addWidget(pic, 0, Qt.AlignmentFlag.AlignVCenter)
+            h.addSpacing(4)
         texts = QVBoxLayout()
         texts.setSpacing(1)
         texts.addWidget(QLabel(title))
@@ -298,14 +304,15 @@ class SettingsWindow(CardMixin, QWidget):
         g = self.draft.general
         self._section(_("Idioma"))
         ui = QComboBox()
-        ui.addItem(_("Automático (idioma del sistema)"), "")
+        ui.addItem(_("Automático ({language})").format(language=i18n.UI_LANGUAGES[i18n.system_language()]), "")
         for code, name in i18n.UI_LANGUAGES.items():
             ui.addItem(name, code)
         ui.setCurrentIndex(max(0, ui.findData(g.ui_language)))
         ui.currentIndexChanged.connect(lambda _i: self._set("general", "ui_language")(ui.currentData()))
         ui.setMinimumWidth(230)
         ui.setFixedHeight(32)
-        self._row(_("Idioma de la interfaz"), ui, _("Los nombres de los emojis siguen los idiomas de búsqueda."))
+        self._row(_("Idioma de la interfaz"), ui, _("Los nombres de los emojis siguen los idiomas de búsqueda.")
+                  + ("" if i18n.current() == "en" else " · Language"), icon="language")
 
         self._section(_("Atajo"))
         seq = QKeySequenceEdit(QKeySequence(g.shortcut))
