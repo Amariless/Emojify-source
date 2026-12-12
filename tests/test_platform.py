@@ -87,3 +87,35 @@ def test_inputdev_ioctls():
     assert inputdev.EVIOCGRAB == 0x40044590  # values from <linux/input.h>
     assert inputdev._ioc(inputdev._READ, 0x06, 256) == 0x81004506  # EVIOCGNAME(256)
     assert inputdev._bits(b"\x00\x05\x80") == {8, 10, 23}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux only")
+def test_dragging_the_picker_is_not_a_click_outside():
+    """Dragging hands the pointer to the compositor: Qt sees it leave before the outside-click check
+    runs. The press Qt got on our window must still count as inside, or the keyboard is released."""
+    import time
+
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from emojify.keygrab import KeyCapture
+
+    QApplication.instance() or QApplication([])
+    cap = KeyCapture.__new__(KeyCapture)  # no input devices: only the click logic
+    QObject.__init__(cap)
+    cap._own_press = 0.0
+    outside = []
+    cap.outside_click.connect(lambda: outside.append(True))
+    window = QWidget()
+    window.show()  # visible, but the pointer is not over it (as during a drag)
+
+    cap._click_at = time.monotonic()
+    cap._check_outside()
+    assert outside == [True]  # a click elsewhere still counts
+
+    outside.clear()
+    cap._click_at = time.monotonic()
+    cap.eventFilter(window, QEvent(QEvent.Type.MouseButtonPress))  # Qt delivered the press to us
+    cap._check_outside()
+    assert outside == []
+    window.close()
