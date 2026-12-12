@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QObject, QSocketNotifier, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSocketNotifier, Qt, QTimer, Signal
 from PySide6.QtDBus import QDBusConnection, QDBusMessage
 from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QApplication, QWidget
@@ -226,6 +226,11 @@ class KeyCapture(QObject):
         self._beat = time.monotonic()
         self._heartbeat = QTimer(self, interval=250, timeout=self._tick)
         self._outside_check = QTimer(self, singleShot=True, interval=40, timeout=self._check_outside)
+        self._own_press = 0.0  # last mouse/touch press Qt delivered to one of our windows
+        self._click_at = 0.0  # last press read from the pointer devices
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
         try:
             self._xkb = Xkb()
             self._xkb.reset()
@@ -460,9 +465,19 @@ class KeyCapture(QObject):
             if touch is not None and touch.event(ev):
                 clicked = True
             if clicked:
+                self._click_at = time.monotonic()
                 self._outside_check.start()  # let Qt process the pointer events first
 
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin):
+            self._own_press = time.monotonic()
+        return False
+
     def _check_outside(self) -> None:
+        # A press on our own window counts as inside even if the pointer is gone by now: dragging the
+        # picker hands the pointer to the compositor (Qt sees it leave) before this check runs.
+        if self._own_press >= self._click_at - 0.15:
+            return
         if not any(w.isVisible() and w.underMouse() for w in QApplication.topLevelWidgets()):
             log("click outside")
             self.outside_click.emit()

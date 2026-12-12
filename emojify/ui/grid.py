@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QPersistentModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QResizeEvent
+from PySide6.QtCore import (QAbstractListModel, QEasingCurve, QEvent, QModelIndex, QPersistentModelIndex, QRect, QRectF,
+                            QSize, Qt, QVariantAnimation, Signal)
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from ..emojidata import Emoji
 from . import icons
+from .effects import fade_in, ms
 from .theme import Colors
 
 EmojiRole = Qt.ItemDataRole.UserRole + 1
@@ -76,16 +78,13 @@ class EmojiDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        if c and (selected or hovered):
+        if c and hovered and not selected:  # the selection itself is drawn by the view (it slides)
+            hover = QColor(c.hover)
+            if index.row() == self.view._hover_row:
+                hover.setAlphaF(hover.alphaF() * self.view._hover_t)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(c.selected if selected else c.hover)
+            painter.setBrush(hover)
             painter.drawRoundedRect(r, 9, 9)
-            if selected:
-                accent = QColor(c.accent)
-                accent.setAlpha(200)
-                painter.setPen(accent)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(r.adjusted(0, 0, -1, -1), 9, 9)
         text = index.data(Qt.ItemDataRole.DisplayRole) or ""
         painter.setFont(self.font)
         painter.setPen(c.text if c else Qt.GlobalColor.black)
@@ -134,6 +133,16 @@ class EmojiGrid(QListView):
             lambda pos: self.context_requested.emit(self.indexAt(pos).row(), self.viewport().mapToGlobal(pos))
         )
         self.verticalScrollBar().setSingleStep(12)
+        # Motion: the selection slides from cell to cell; the hover fill fades in.
+        self._sel_from: QRectF | None = None  # where the sliding selection starts (content coordinates)
+        self._sel_anim = QVariantAnimation(self, startValue=0.0, endValue=1.0)
+        self._sel_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._sel_anim.valueChanged.connect(lambda _v: self.viewport().update())
+        self._hover_row = -1
+        self._hover_t = 1.0
+        self._hover_anim = QVariantAnimation(self, startValue=0.0, endValue=1.0)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover_anim.valueChanged.connect(self._hover_step)
 
     def configure(self, family: str, emoji_px: int, columns: int, rows: int, colors: Colors) -> None:
         self.delegate.configure(family, emoji_px, colors)
@@ -185,8 +194,87 @@ class EmojiGrid(QListView):
             self._fit_cells()
 
     def set_items(self, items: list[tuple[Emoji | None, str]], select: int = 0) -> None:
+        self._sel_anim.stop()
+        self._sel_from = None
         self.model_.set_items(items)
         self.select(select if items else -1)
+
+    def fade_in(self) -> None:
+        """New content (another category or section): a short fade instead of a hard cut."""
+        fade_in(self.viewport(), 160, 0.2)
+
+    # -- motion -------------------------------------------------------------------------
+
+    def _content_rect(self, index: QModelIndex) -> QRectF:
+        return QRectF(self.visualRect(index)).translated(0, self.verticalOffset())
+
+    def _selection_rect(self) -> QRectF | None:
+        """Where the selection is drawn now, in content coordinates (mid-slide while animating)."""
+        idx = self.currentIndex()
+        if not idx.isValid() or not self.selectionModel().isSelected(idx):
+            return None
+        target = self._content_rect(idx)
+        if self._sel_from is None or self._sel_anim.state() != QVariantAnimation.State.Running:
+            return target
+        t = float(self._sel_anim.currentValue())
+        a = self._sel_from
+        return QRectF(a.x() + (target.x() - a.x()) * t, a.y() + (target.y() - a.y()) * t,
+                      a.width() + (target.width() - a.width()) * t, a.height() + (target.height() - a.height()) * t)
+
+    def currentChanged(self, current: QModelIndex, previous: QModelIndex) -> None:
+        start = self._selection_rect() if previous.isValid() else None  # mid-slide: continue from there
+        if start is None and previous.isValid():
+            start = self._content_rect(previous)
+        super().currentChanged(current, previous)
+        duration = ms(130)
+        if start is not None and current.isValid() and duration > 0:
+            self._sel_from = start
+            self._sel_anim.stop()
+            self._sel_anim.setDuration(duration)
+            self._sel_anim.start()
+        else:
+            self._sel_from = None
+
+    def _hover_step(self, value: float) -> None:
+        self._hover_t = float(value)
+        if self._hover_row >= 0:
+            self.viewport().update(self.visualRect(self.model_.index(self._hover_row)))
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        super().mouseMoveEvent(event)
+        row = self.indexAt(event.position().toPoint()).row()
+        if row != self._hover_row:
+            self._hover_row = row
+            duration = ms(110)
+            if row >= 0 and duration > 0:
+                self._hover_t = 0.0
+                self._hover_anim.stop()
+                self._hover_anim.setDuration(duration)
+                self._hover_anim.start()
+            else:
+                self._hover_t = 1.0
+
+    def leaveEvent(self, event: QEvent) -> None:
+        super().leaveEvent(event)
+        self._hover_row = -1
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        c = self.delegate.colors
+        rect = self._selection_rect()
+        if c is not None and rect is not None:
+            p = QPainter(self.viewport())
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = rect.translated(0, -self.verticalOffset()).adjusted(2, 2, -2, -2)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(c.selected)
+            p.drawRoundedRect(r, 9, 9)
+            accent = QColor(c.accent)
+            accent.setAlpha(200)
+            p.setPen(accent)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 9, 9)
+            p.end()
+        super().paintEvent(event)
 
     def current_row(self) -> int:
         idx = self.currentIndex()

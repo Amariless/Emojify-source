@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QKeyEvent, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPropertyAnimation, QRect, QRectF, Qt, QTimer,
+                            QVariantAnimation, Signal)
+from PySide6.QtGui import (QAction, QColor, QCursor, QFont, QGuiApplication, QIcon, QKeyEvent, QMouseEvent, QPainter,
+                           QPaintEvent)
 from PySide6.QtWidgets import (
     QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QMenu, QSizePolicy, QToolButton,
     QVBoxLayout, QWidget,
@@ -20,7 +22,7 @@ from ..emojidata import TONE_SWATCHES, Emoji, EmojiDB
 from ..search import SearchIndex
 from ..state import State
 from . import fontcheck, theme
-from .effects import kwindoweffects, rounded_region, shadow_pixmap
+from .effects import fade_in, kwindoweffects, ms, rounded_region, set_animations, shadow_pixmap
 from .grid import SCROLLBAR_MARGIN, SCROLLBAR_WIDTH, EmojiGrid
 from . import placement
 from . import icons
@@ -57,6 +59,63 @@ def drawable_sections(family: str) -> dict[str, Section]:
         items = [e for e in sec.items if e.char not in bad]
         out[key] = Section(sec.key, sec.title, sec.groups, items, {e.char for e in items})
     return out
+
+
+class PillBar(QWidget):
+    """A row of checkable buttons whose checked background slides from one button to the next."""
+
+    def __init__(self, picker: "Picker", radius: int) -> None:
+        super().__init__(picker)
+        self.picker = picker
+        self.radius = radius
+        self.buttons: list[QToolButton] = []
+        self._painted: QRectF | None = None  # the pill as last drawn
+        self._from: QRectF | None = None
+        self._anim = QVariantAnimation(self, startValue=0.0, endValue=1.0)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(lambda _v: self.update())
+
+    def add(self, button: QToolButton) -> None:
+        button.setProperty("pill", True)  # its own checked background stays transparent
+        button.toggled.connect(lambda on: on and self._moved())
+        self.buttons.append(button)
+
+    def _target(self) -> QRectF | None:
+        b = next((b for b in self.buttons if b.isChecked() and b.isVisible()), None)
+        return QRectF(b.geometry()) if b is not None else None
+
+    def _moved(self) -> None:
+        duration = ms(170)
+        if self._painted is None or not self.isVisible() or duration <= 0:
+            self._from = None
+            self.update()
+            return
+        self._from = self._painted
+        self._anim.stop()
+        self._anim.setDuration(duration)
+        self._anim.start()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._anim.stop()
+        self._from = None  # no slide from where the pill was before this bar was hidden
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        target = self._target()
+        if target is None:
+            self._painted = None
+            return
+        rect = target
+        if self._from is not None and self._anim.state() == QVariantAnimation.State.Running:
+            t, a = float(self._anim.currentValue()), self._from
+            rect = QRectF(a.x() + (target.x() - a.x()) * t, a.y() + (target.y() - a.y()) * t,
+                          a.width() + (target.width() - a.width()) * t, a.height() + (target.height() - a.height()) * t)
+        self._painted = rect
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.picker.colors.selected)
+        p.drawRoundedRect(rect, self.radius, self.radius)
 
 
 class DragHandle(QWidget):
@@ -177,6 +236,7 @@ class TonePopup(QWidget):
         self.move(x, y)
         self.show()
         self.raise_()
+        fade_in(self, 120)
 
     def _mark(self) -> None:
         c = self.picker.colors
@@ -229,6 +289,7 @@ class Picker(QWidget):
     want_keyboard = Signal()  # click on the search box while the chat has the keyboard
     moved = Signal(str, str, str)  # screen, x, y relative to it (Windows; KWin reports it on Plasma)
     open_settings = Signal()
+    copy = Signal(str)  # Ctrl+C / "Copiar": put this text on the clipboard
     config_changed = Signal()  # e.g. skin tone picked in the header
     state_changed = Signal()
 
@@ -331,6 +392,10 @@ class Picker(QWidget):
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         title_row.addWidget(self.title, 1)
         self.mode_buttons: dict[str, QToolButton] = {}
+        self.mode_bar = PillBar(self, 7)
+        tabs = QHBoxLayout(self.mode_bar)
+        tabs.setContentsMargins(0, 0, 0, 0)
+        tabs.setSpacing(2)
         for mode, label in ((EMOJI, _("Emojis")), (KAOMOJI, _("Kaomoji")), (SYMBOLS, _("Símbolos")),
                             (TEXTS, _("Textos"))):
             b = QToolButton(self)
@@ -343,7 +408,9 @@ class Picker(QWidget):
             b.setToolTip(_("Cambiar de apartado: Ctrl+Tab"))
             b.clicked.connect(lambda _=False, m=mode: self.set_mode(m))
             self.mode_buttons[mode] = b
-            title_row.addWidget(b)
+            self.mode_bar.add(b)
+            tabs.addWidget(b)
+        title_row.addWidget(self.mode_bar)
         root.addLayout(title_row)
 
         self.tone_popup = TonePopup(self)
@@ -386,7 +453,7 @@ class Picker(QWidget):
         self.cat_buttons_by_mode: dict[str, dict[object, QToolButton]] = {}
         self.cat_icons: dict[tuple[str, object], str | None] = {}  # None: the button shows a glyph instead
         for mode in MODES:
-            bar = QWidget(self)
+            bar = PillBar(self, 8)
             cats = QHBoxLayout(bar)
             cats.setContentsMargins(0, 0, 0, 0)
             cats.setSpacing(2)
@@ -411,6 +478,7 @@ class Picker(QWidget):
                 self.cat_icons[(mode, view)] = icon_name
                 btn.clicked.connect(lambda _=False, v=view: self.show_view(v))
                 buttons[view] = btn
+                bar.add(btn)
                 cats.addWidget(btn)
             if mode == TEXTS:
                 cats.addStretch(1)
@@ -437,6 +505,7 @@ class Picker(QWidget):
 
     def apply_config(self) -> None:
         w = self.cfg.window
+        set_animations(w.animations)
         self.colors = c = theme.colors(w.theme, w.blur and kwindoweffects.blur_available())
         self.grid.configure(self.emoji_family, w.emoji_size, w.columns, w.rows, c)
         self.grid.delegate.favorites = set(self.st.favorites)
@@ -493,6 +562,7 @@ class Picker(QWidget):
             QToolButton:checked {{ background: {rgba(c.selected)}; }}
             QToolButton[modeTab="true"] {{ padding: 3px 9px; border-radius: 7px; color: {rgba(c.muted)}; }}
             QToolButton[modeTab="true"]:checked {{ color: {rgba(c.text)}; font-weight: 600; }}
+            QToolButton[pill="true"]:checked {{ background: transparent; }}
             QScrollBar:vertical {{ background: transparent; width: {SCROLLBAR_WIDTH}px; margin: {SCROLLBAR_MARGIN}px; }}
             QScrollBar::handle:vertical {{ background: {rgba(c.border)}; border-radius: 3px; min-height: 24px; }}
             QScrollBar::handle:vertical:hover {{ background: {rgba(c.muted)}; }}
@@ -540,6 +610,8 @@ class Picker(QWidget):
         self.search.setPlaceholderText(_(PLACEHOLDERS[mode]))
         self._apply_grid_layout()
         self.refresh()
+        if self.isVisible():
+            self.grid.fade_in()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
@@ -582,12 +654,12 @@ class Picker(QWidget):
         self.refresh()
         if WINDOWS:
             self._place()
-        if self.cfg.window.animations:
+        if ms(140) > 0:
             effect = QGraphicsOpacityEffect(self)
             effect.setOpacity(0.0)
             self.setGraphicsEffect(effect)
             self._anim = QPropertyAnimation(effect, b"opacity", self)
-            self._anim.setDuration(110)
+            self._anim.setDuration(ms(140))
             self._anim.setStartValue(0.0)
             self._anim.setEndValue(1.0)
             self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -733,6 +805,8 @@ class Picker(QWidget):
             self.search.clear()  # triggers refresh
         else:
             self.refresh()
+        if self.isVisible():
+            self.grid.fade_in()
 
     def refresh(self) -> None:
         if self._editing():
@@ -987,6 +1061,25 @@ class Picker(QWidget):
         item = self.grid.model_.item(self.grid.current_row())
         return item[1] if item else None
 
+    def hovered_text(self) -> str | None:
+        """The item under the mouse pointer, if it is over the grid."""
+        vp = self.grid.viewport()
+        if not vp.underMouse():
+            return None
+        index = self.grid.indexAt(vp.mapFromGlobal(QCursor.pos()))
+        item = self.grid.model_.item(index.row()) if index.isValid() else None
+        return item[1] if item else None
+
+    def copy_text(self, text: str | None = None) -> None:
+        """Ctrl+C: copies the item under the mouse (or the selected one) and says so in the title row."""
+        text = text or self.hovered_text() or self.selected_text()
+        if not text:
+            return
+        self.copy.emit(text)
+        before, note = self.title.text(), _("Copiado al portapapeles")
+        self.title.setText(note)
+        QTimer.singleShot(1400, lambda: self.title.text() == note and self.title.setText(before))
+
     def set_pinned(self, pinned: bool) -> None:
         self.cfg.window.pinned = pinned
         self.pin_btn.setChecked(pinned)
@@ -1080,9 +1173,9 @@ class Picker(QWidget):
         fav = text in self.st.favorites
         menu.addAction(_("Quitar de favoritos") if fav else _("Añadir a favoritos"), lambda: self.toggle_favorite(text))
         menu.addAction(_("Insertar"), lambda: self._choose(Qt.KeyboardModifier.NoModifier, False))
-        menu.addAction(_("Copiar"), lambda: QGuiApplication.clipboard().setText(text))
+        menu.addAction(_("Copiar (Ctrl+C)"), lambda: self.copy_text(text))
         if e is not None:
-            menu.addAction(_("Copiar nombre"), lambda: QGuiApplication.clipboard().setText(e.name(self.cfg.general.languages)))
+            menu.addAction(_("Copiar nombre"), lambda: self.copy_text(e.name(self.cfg.general.languages)))
             if self.mode != TEXTS:
                 menu.addAction(_("Palabras propias… (Ctrl+T)"), lambda: self.start_tagging(row))
             if self.mode == EMOJI and len(self._tone_variants(e)) > 1:
@@ -1182,6 +1275,9 @@ class Picker(QWidget):
             return True
         if ctrl and key == Qt.Key.Key_D:
             self.toggle_favorite()
+            return True
+        if ctrl and key == Qt.Key.Key_C and not self.search.hasSelectedText():
+            self.copy_text()
             return True
         if ctrl and key == Qt.Key.Key_T:
             if self.mode != TEXTS:

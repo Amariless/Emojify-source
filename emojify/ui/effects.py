@@ -73,3 +73,67 @@ def shadow_pixmap(width: int, height: int, margin: int, radius: int, alpha: int,
         p.drawRoundedRect(r, radius + (margin - inset), radius + (margin - inset))
     p.end()
     return QPixmap.fromImage(img)
+
+
+# -- motion ---------------------------------------------------------------------------
+
+_enabled = True  # the "Animaciones" setting
+
+
+def set_animations(on: bool) -> None:
+    global _enabled
+    _enabled = on
+
+
+@lru_cache(maxsize=1)
+def _plasma_factor() -> float:
+    """Plasma's animation speed slider (System Settings → Animation speed): 0 = instant."""
+    import configparser
+
+    from .theme import kdeglobals_path
+
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        ini.read(kdeglobals_path(), encoding="utf-8")
+        return max(0.0, min(4.0, float(ini.get("KDE", "AnimationDurationFactor", fallback="1"))))
+    except (configparser.Error, ValueError, UnicodeDecodeError):
+        return 1.0
+
+
+def ms(base: int) -> int:
+    """Duration of an animation: 0 when animations are off (the setting, or Plasma's speed at instant)."""
+    if not _enabled:
+        return 0
+    return round(base * _plasma_factor())
+
+
+def fade_in(widget, base_ms: int = 150, start: float = 0.0) -> None:
+    """Fades `widget` in from `start` opacity; the effect is removed when done (it costs while set)."""
+    from PySide6.QtCore import QEasingCurve, QPropertyAnimation
+    from PySide6.QtWidgets import QGraphicsOpacityEffect
+
+    duration = ms(base_ms)
+    old = getattr(widget, "_fade", None)
+    if old is not None:
+        old.stop()
+    if duration <= 0:
+        if isinstance(widget.graphicsEffect(), QGraphicsOpacityEffect):
+            widget.setGraphicsEffect(None)
+        return
+    effect = QGraphicsOpacityEffect(widget)
+    effect.setOpacity(start)
+    widget.setGraphicsEffect(effect)
+    anim = QPropertyAnimation(effect, b"opacity", widget)
+    anim.setDuration(duration)
+    anim.setStartValue(start)
+    anim.setEndValue(1.0)
+    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def done() -> None:
+        if widget.graphicsEffect() is effect:
+            widget.setGraphicsEffect(None)
+        widget._fade = None
+
+    anim.finished.connect(done)
+    widget._fade = anim
+    anim.start()

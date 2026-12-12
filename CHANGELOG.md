@@ -21,6 +21,13 @@
   para leerse bien en cualquier tema (también en los de poco contraste); todo control enfocado con Tab se
   marca; las casillas de idiomas usan el estilo de la app; los botones de solo ícono y los controles de
   Ajustes tienen nombre para lectores de pantalla; las tarjetas de Ajustes se elevan con una sombra suave.
+- **Ctrl+C copia** el emoji, kaomoji, símbolo o texto que está bajo el ratón (o el seleccionado), y lo
+  copiado se queda en el portapapeles aunque luego insertes otro.
+- **Animaciones:** la selección se desliza entre celdas, la pestaña y la categoría activas se deslizan, el
+  contenido aparece con un fundido corto al cambiar de categoría y las ventanas aparecen suavemente.
+  Siguen el interruptor «Animaciones» y la velocidad de animación de Plasma.
+- Arreglado: arrastrar el selector desde el asa soltaba el teclado y lo que escribías iba al chat (con
+  «Cerrar al elegir» desactivado).
 - Linux, versión autónoma: usa los colores del tema de Plasma aunque estén escritos como `#rrggbb`
   (Caelestia y similares), y los sigue si cambian.
 

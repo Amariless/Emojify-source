@@ -223,6 +223,7 @@ class Inserter(QObject):
         self._text = ""
         self._queue: list[str] = []
         self._saved: QMimeData | dict[str, bytes] | None = None
+        self._copied = False  # _saved holds what the user copied in the picker, not a snapshot
         self._snapshotting = False
         self._focused = False
         self._keys_sent = False
@@ -244,6 +245,7 @@ class Inserter(QObject):
         if (self._state != self.IDLE or self._snapshotting or self.cfg.insertion.keep_in_clipboard
                 or self.cfg.insertion.method != "paste"):
             return
+        self._copied = False  # a new snapshot: whatever is on the clipboard now is what goes back
         if self.dc is not None:
             self._snapshotting = True
             self.dc.snapshot(self._got_snapshot)
@@ -253,6 +255,8 @@ class Inserter(QObject):
 
     def _got_snapshot(self, data: dict[str, bytes]) -> None:
         self._snapshotting = False
+        if self._copied:
+            return  # the user copied something meanwhile: that is what goes back
         self._saved = data
         log("clipboard snapshot", len(data), "formats")
 
@@ -281,6 +285,19 @@ class Inserter(QObject):
         self._taken = True
         if self._read_timer.isActive():
             self._read_timer.start(self.UNOBSERVED_READ_MS)
+
+    def copy(self, text: str) -> None:
+        """The user copied `text` (Ctrl+C in the picker): it stays on the clipboard, also after the next
+        insertion, which would otherwise put back the clipboard from before the picker opened."""
+        self.set_plain(text)
+        if self._state != self.IDLE or self._snapshotting or self._saved is not None:
+            if self.dc is not None:
+                self._saved = {fmt: text.encode() for fmt in TEXT_FORMATS}
+            else:
+                md = QMimeData()
+                md.setText(text)
+                self._saved = md
+            self._copied = True
 
     def set_plain(self, text: str) -> None:
         """Plain copy (it shows up in Klipper's history)."""
@@ -396,6 +413,7 @@ class Inserter(QObject):
             return
         self._state = self.IDLE
         saved, self._saved = self._saved, None
+        self._copied = False
         log("restore clipboard", "keep emoji" if self.cfg.insertion.keep_in_clipboard else
             f"{len(saved)} formats" if saved is not None else "nothing saved")
         if self.cfg.insertion.keep_in_clipboard:

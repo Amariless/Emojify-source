@@ -11,7 +11,7 @@ import time
 from dataclasses import asdict
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QProcess, QProcessEnvironment, QTimer, Signal, Slot
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import APP_ID, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__, builder, config, emojidata, i18n, paths, state
@@ -178,6 +178,7 @@ class EmojifyApp(QObject):
         picker = Picker(self.cfg, self.st, self.db, self.index, self.supported, self.family)
         picker.setWindowIcon(self.icon)
         picker.insert.connect(self._insert)
+        picker.copy.connect(self.copy_text)
         picker.shown.connect(lambda: None if picker.capture_mode else self.inserter.snapshot())
         picker.hidden.connect(self._picker_hidden)
         picker.want_keyboard.connect(self.refocus_picker)
@@ -304,6 +305,16 @@ class EmojifyApp(QObject):
             self.inserter.insert(text, self.target_class)  # queued behind the paste in progress
         else:
             self._paste_and_return(text)
+
+    def copy_text(self, text: str) -> None:
+        """Ctrl+C in the picker. On Plasma the picker may not have the focus (capture mode), so the
+        clipboard is set through data-control, like the inserter does."""
+        copy = getattr(self.inserter, "copy", None)
+        if copy is not None:
+            copy(text)
+        else:
+            QGuiApplication.clipboard().setText(text)
+        log("copied", text)
 
     def _paste_and_return(self, text: str) -> None:
         self.inserter.insert(text, self.target_class)

@@ -17,6 +17,7 @@ from ..desktop import WINDOWS
 from ..emojidata import TONE_SWATCHES
 from ..i18n import _
 from . import icons, theme
+from .effects import fade_in
 from .chrome import SHADOW, CardMixin, Switch, TitleBar, keycap, lift, stylesheet
 from .picker import TONE_NAMES
 
@@ -192,6 +193,8 @@ class WelcomeWindow(CardMixin, QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.apply_blur(self.app.cfg.window.blur)
+        if not event.spontaneous():
+            fade_in(self, 160)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         self.paint_card()

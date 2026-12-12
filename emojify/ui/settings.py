@@ -20,6 +20,7 @@ from ..desktop import WINDOWS, backend as desk
 from ..i18n import _
 from ..emojidata import TONE_SWATCHES
 from . import icons, theme
+from .effects import fade_in
 from .fontcheck import emoji_family
 from .chrome import SHADOW, CardDialog, CardMixin, ResizeGrip, Switch, TitleBar, keycap, lift, stylesheet
 from .picker import TONE_NAMES
@@ -127,6 +128,8 @@ class SettingsWindow(CardMixin, QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.apply_blur(self.app.cfg.window.blur)
+        if not event.spontaneous():
+            fade_in(self, 160)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         self.paint_card()
@@ -613,6 +616,7 @@ class SettingsWindow(CardMixin, QWidget):
             (_("Espacio"), _("Elegir el tono de piel del emoji (con la búsqueda vacía)")),
             (_("Tab, Shift+← / →"), _("Cambiar de categoría")),
             ("Ctrl+Tab", _("Cambiar de apartado")),
+            ("Ctrl+C", _("Copiar el emoji (el que está bajo el ratón, si lo hay)")),
             ("Ctrl+D", _("Añadir o quitar de favoritos")),
             ("Ctrl+N", _("Nuevo texto")),
             ("Ctrl+0 … 5", _("Tono de piel por defecto")),

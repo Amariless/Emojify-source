@@ -87,3 +87,19 @@ def test_drawable_sections_drop_what_fonts_cannot_draw():
     finally:
         fontcheck.text_problems = real
         picker.drawable_sections.cache_clear()
+
+
+def test_ctrl_c_copies_the_selected_item():
+    p = make_picker()
+    copied = []
+    p.copy.connect(copied.append)
+    p.search.setText("corazón")
+    QApplication.processEvents()
+    expected = p.selected_text()
+    assert expected
+    p._key_press(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier, ""))
+    assert copied == [expected]
+    p.search.selectAll()  # with text selected in the search box, Ctrl+C copies that instead (Qt's own)
+    assert not p._key_press(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier, ""))
+    assert copied == [expected]
+    p.hide()
