@@ -23,9 +23,10 @@ class Colors:
     hover: QColor
     selected: QColor
     border: QColor
+    focus: QColor  # keyboard focus ring: the accent, nudged until it stands out from the window
 
 
-def _mix(a: QColor, b: QColor, t: float) -> QColor:
+def mix(a: QColor, b: QColor, t: float) -> QColor:
     return QColor(
         round(a.red() + (b.red() - a.red()) * t),
         round(a.green() + (b.green() - a.green()) * t),
@@ -36,6 +37,47 @@ def _mix(a: QColor, b: QColor, t: float) -> QColor:
 def _with_alpha(c: QColor, alpha: int) -> QColor:
     c = QColor(c)
     c.setAlpha(alpha)
+    return c
+
+
+def luminance(c: QColor) -> float:
+    def channel(v: int) -> float:
+        x = v / 255
+        return x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(c.red()) + 0.7152 * channel(c.green()) + 0.0722 * channel(c.blue())
+
+
+def contrast(a: QColor, b: QColor) -> float:
+    """WCAG contrast ratio of two opaque colors."""
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _muted(text: QColor, window: QColor) -> QColor:
+    """Secondary text: as far toward the window as it can go while staying readable (4.5:1). Low-contrast
+    color schemes get a muted tone close to the text instead of an unreadable one."""
+    t = 0.40
+    while t > 0.12 and contrast(mix(text, window, t), window) < 4.5:
+        t -= 0.02
+    return mix(text, window, t)
+
+
+def _selected(accent: QColor, text: QColor, window: QColor, dark: bool) -> QColor:
+    """Accent tint behind selected items, light enough to keep the text on it readable."""
+    alpha = 70 if dark else 55
+    while alpha > 40 and contrast(text, mix(window, accent, alpha / 255)) < 4.5:
+        alpha -= 5
+    return _with_alpha(accent, alpha)
+
+
+def _focus(accent: QColor, window: QColor, dark: bool) -> QColor:
+    """The accent, lightened (dark) or darkened (light) until it reaches 3:1 against the window."""
+    c = QColor(accent)
+    for _ in range(12):
+        if contrast(c, window) >= 3:
+            break
+        c = c.lighter(112) if dark else c.darker(115)
     return c
 
 
@@ -63,18 +105,19 @@ def colors(mode: str = "system", translucent: bool = False) -> Colors:
         window, text, base = QColor("#f7f7f8"), QColor("#232629"), QColor("#ffffff")
 
     alpha = 226 if translucent else 255
-    surface = _mix(window, base if dark else QColor("#ffffff"), 0.55)
+    surface = mix(window, base if dark else QColor("#ffffff"), 0.55)
     return Colors(
         dark=dark,
         window=_with_alpha(window, alpha),
         surface=_with_alpha(surface, 235 if translucent else 255),
         text=text,
-        muted=_mix(text, window, 0.45),
+        muted=_muted(text, window),
         accent=accent,
         accent_text=pal.color(QPalette.ColorRole.HighlightedText),
         hover=_with_alpha(text, 22),
-        selected=_with_alpha(accent, 70 if dark else 55),
+        selected=_selected(accent, text, window, dark),
         border=_with_alpha(text, 30 if dark else 22),
+        focus=_focus(accent, window, dark),
     )
 
 

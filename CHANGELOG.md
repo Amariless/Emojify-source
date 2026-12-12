@@ -17,6 +17,10 @@
 - **Retoques visuales:** desplegables con flecha propia; la fila de idioma lleva un globo y la palabra
   «Language»; títulos de sección más sobrios en Ajustes; los atajos se muestran como teclas; la pestaña
   Textos usa íconos propios, y el aviso de lista vacía queda centrado.
+- **Más legible y accesible:** los textos secundarios, la selección y el anillo de foco ajustan su color
+  para leerse bien en cualquier tema (también en los de poco contraste); todo control enfocado con Tab se
+  marca; las casillas de idiomas usan el estilo de la app; los botones de solo ícono y los controles de
+  Ajustes tienen nombre para lectores de pantalla; las tarjetas de Ajustes se elevan con una sombra suave.
 - Linux, versión autónoma: usa los colores del tema de Plasma aunque estén escritos como `#rrggbb`
   (Caelestia y similares), y los sigue si cambian.
 

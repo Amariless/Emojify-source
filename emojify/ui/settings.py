@@ -7,7 +7,8 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Callable
 
 from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeyEvent, QKeySequence, QPaintEvent
+from PySide6.QtGui import (QAction, QCloseEvent, QDesktopServices, QKeyEvent, QKeySequence, QPaintEvent,
+                           QTextDocumentFragment)
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QKeySequenceEdit, QLabel, QListWidget, QListWidgetItem,
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
@@ -20,7 +21,7 @@ from ..i18n import _
 from ..emojidata import TONE_SWATCHES
 from . import icons, theme
 from .fontcheck import emoji_family
-from .chrome import SHADOW, CardDialog, CardMixin, ResizeGrip, Switch, TitleBar, keycap, stylesheet
+from .chrome import SHADOW, CardDialog, CardMixin, ResizeGrip, Switch, TitleBar, keycap, lift, stylesheet
 from .picker import TONE_NAMES
 
 if TYPE_CHECKING:
@@ -217,8 +218,8 @@ class SettingsWindow(CardMixin, QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget()
         self._col = QVBoxLayout(content)
-        self._col.setContentsMargins(0, 4, 8, 4)
-        self._col.setSpacing(8)
+        self._col.setContentsMargins(6, 2, 14, 14)  # room for the cards' shadows
+        self._col.setSpacing(10)
         getattr(self, f"_build_{key}")()
         self._col.addStretch(1)
         scroll.setWidget(content)
@@ -236,7 +237,7 @@ class SettingsWindow(CardMixin, QWidget):
         box = QVBoxLayout(card)
         box.setContentsMargins(14, 6, 14, 6)
         box.setSpacing(0)
-        self._col.addWidget(card)
+        self._col.addWidget(lift(card, self.colors))
         self._card = box
 
     def _row(self, title: str, widget: QWidget | None, help_text: str = "", icon: str = "") -> None:
@@ -255,7 +256,8 @@ class SettingsWindow(CardMixin, QWidget):
             h.addSpacing(4)
         texts = QVBoxLayout()
         texts.setSpacing(1)
-        texts.addWidget(QLabel(title))
+        label = QLabel(title)
+        texts.addWidget(label)
         if help_text:
             hl = QLabel(help_text)
             hl.setObjectName("muted")
@@ -263,6 +265,11 @@ class SettingsWindow(CardMixin, QWidget):
             texts.addWidget(hl)
         h.addLayout(texts, 1)
         if widget is not None:
+            if not widget.accessibleName():  # what a screen reader says for the control
+                widget.setAccessibleName(QTextDocumentFragment.fromHtml(title).toPlainText())
+            if help_text and not widget.accessibleDescription():
+                widget.setAccessibleDescription(help_text)
+            label.setBuddy(widget)
             h.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
         self._card.addWidget(row)
 
@@ -444,7 +451,7 @@ class SettingsWindow(CardMixin, QWidget):
         buttons.addWidget(note, 1)
         rm = QPushButton(_("Quitar"))
         rm.clicked.connect(remove)
-        rm.setEnabled(bool(st.custom_words))
+        rm.setVisible(bool(st.custom_words))
         buttons.addWidget(rm, 0, Qt.AlignmentFlag.AlignTop)
         self._card.addLayout(buttons)
         tree.setVisible(bool(st.custom_words))
@@ -543,7 +550,7 @@ class SettingsWindow(CardMixin, QWidget):
         card = QFrame()
         card.setObjectName("card")
         box = QVBoxLayout(card)
-        box.setContentsMargins(20, 20, 20, 20)
+        box.setContentsMargins(20, 20, 20, 18)
         box.setSpacing(6)
         logo = QLabel()
         logo.setPixmap(self.app.icon.pixmap(QSize(72, 72)))
@@ -562,6 +569,7 @@ class SettingsWindow(CardMixin, QWidget):
         version.setAlignment(Qt.AlignmentFlag.AlignCenter)
         version.setTextFormat(Qt.TextFormat.RichText)
         version.setOpenExternalLinks(True)
+        version.hide()  # shown once there is something to say
         check = QPushButton(icons.icon("refresh", self.colors.text), " " + _("Buscar actualizaciones"))
         row = QHBoxLayout()
         row.addStretch(1)
@@ -570,22 +578,26 @@ class SettingsWindow(CardMixin, QWidget):
         box.addSpacing(6)
         box.addLayout(row)
         box.addWidget(version)
-        self._col.addWidget(card)
+        self._col.addWidget(lift(card, self.colors))
 
         def show(latest: str, newer: bool) -> None:
             from ..appupdate import RELEASES_PAGE
 
             check.setEnabled(True)
             if newer:
+                version.show()
                 version.setText(_("Hay una versión nueva: {version}").format(version=latest)
                                 + f' — <a href="{RELEASES_PAGE}">' + _("Descargar") + "</a>")
             elif latest:
+                version.show()
                 version.setText(_("Tienes la versión más reciente."))
             else:
+                version.show()
                 version.setText(_("No se pudo comprobar (¿sin conexión?)."))
 
         def run() -> None:
             check.setEnabled(False)
+            version.show()
             version.setText(_("Comprobando…"))
             self.app.check_app_update(notify=False, done=show)
         check.clicked.connect(run)

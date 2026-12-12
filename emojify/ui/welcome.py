@@ -17,7 +17,7 @@ from ..desktop import WINDOWS
 from ..emojidata import TONE_SWATCHES
 from ..i18n import _
 from . import icons, theme
-from .chrome import SHADOW, CardMixin, Switch, TitleBar, keycap, stylesheet
+from .chrome import SHADOW, CardMixin, Switch, TitleBar, keycap, lift, stylesheet
 from .picker import TONE_NAMES
 
 if TYPE_CHECKING:
@@ -36,7 +36,7 @@ class WelcomeWindow(CardMixin, QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._body: QWidget | None = None
         self.outer = QVBoxLayout(self)
-        self.outer.setContentsMargins(SHADOW + 14, SHADOW + 8, SHADOW + 14, SHADOW + 14)
+        self.outer.setContentsMargins(SHADOW + 6, SHADOW + 8, SHADOW + 6, SHADOW + 6)
         self.build()
 
     def build(self) -> None:
@@ -49,7 +49,7 @@ class WelcomeWindow(CardMixin, QWidget):
             self._body.deleteLater()
         body = self._body = QWidget(self)
         lay = QVBoxLayout(body)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(8, 0, 8, 8)  # room for the card's shadow
         lay.setSpacing(10)
         bar = TitleBar(_("Bienvenida a Emojify"), self.app.icon, body, self.colors)
         bar.close_clicked.connect(self.close)
@@ -69,7 +69,7 @@ class WelcomeWindow(CardMixin, QWidget):
         self._rows = QVBoxLayout(card)
         self._rows.setContentsMargins(14, 4, 14, 4)
         self._rows.setSpacing(0)
-        lay.addWidget(card)
+        lay.addWidget(lift(card, self.colors))
 
         lang = QComboBox()
         lang.addItem(_("Automático ({language})").format(language=i18n.UI_LANGUAGES[i18n.system_language()]), "")
@@ -145,7 +145,12 @@ class WelcomeWindow(CardMixin, QWidget):
             h.addSpacing(4)
         texts = QVBoxLayout()
         texts.setSpacing(1)
-        texts.addWidget(QLabel(title))
+        label = QLabel(title)
+        label.setBuddy(widget)
+        widget.setAccessibleName(title)
+        if help_text:
+            widget.setAccessibleDescription(help_text)
+        texts.addWidget(label)
         if help_text:
             hl = QLabel(help_text)
             hl.setObjectName("muted")

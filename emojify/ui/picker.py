@@ -426,6 +426,7 @@ class Picker(QWidget):
         btn = QToolButton(self)
         btn.setText(text)
         btn.setToolTip(tip)
+        btn.setAccessibleName(tip.split("\n")[0])  # icon-only buttons: what a screen reader says
         btn.setCheckable(checkable)
         btn.setAutoRaise(True)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -485,8 +486,8 @@ class Picker(QWidget):
                 background: {rgba(c.surface)}; border: 1px solid {rgba(c.border)}; border-radius: 9px;
                 padding: 4px 8px; selection-background-color: {rgba(c.accent)};
             }}
-            QLineEdit:focus {{ border: 1px solid {rgba(c.accent)}; }}
-            QLineEdit[captured="true"] {{ border: 1px solid {rgba(c.accent)}; }}
+            QLineEdit:focus {{ border: 1px solid {rgba(c.focus)}; }}
+            QLineEdit[captured="true"] {{ border: 1px solid {rgba(c.focus)}; }}
             QToolButton {{ border: none; border-radius: 8px; background: transparent; padding: 0; }}
             QToolButton:hover {{ background: {rgba(c.hover)}; }}
             QToolButton:checked {{ background: {rgba(c.selected)}; }}

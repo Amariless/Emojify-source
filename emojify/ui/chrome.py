@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property, Signal
-from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPaintEvent
-from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPaintEvent, QPen
+from PySide6.QtWidgets import (QCheckBox, QDialog, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from ..i18n import _
 from . import icons, theme
@@ -49,7 +50,7 @@ def stylesheet(c: theme.Colors) -> str:
         }}
         QComboBox, QSpinBox, QLineEdit {{ min-height: 22px; max-height: 30px; }}
         QComboBox:hover, QSpinBox:hover, QLineEdit:hover, QPlainTextEdit:hover {{ border-color: {rgba(c.muted)}; }}
-        QComboBox:focus, QSpinBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {rgba(c.accent)}; }}
+        QComboBox:focus, QSpinBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {rgba(c.focus)}; }}
         QComboBox {{ padding-right: 30px; combobox-popup: 0; }}
         QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 28px;
             border: none; background: transparent; }}
@@ -72,12 +73,21 @@ def stylesheet(c: theme.Colors) -> str:
             padding: 6px 16px; }}
         QPushButton:hover {{ border-color: {rgba(c.muted)}; }}
         QPushButton:pressed {{ background: {rgba(c.selected)}; }}
-        QPushButton:disabled {{ color: {rgba(c.muted)}; }}
+        QPushButton:focus {{ border-color: {rgba(c.focus)}; }}
+        QPushButton:disabled {{ color: {rgba(theme.mix(c.text, c.window, 0.6))}; background: transparent; }}
         QPushButton#primary {{ background: {rgba(c.accent)}; color: {rgba(c.accent_text)}; border: none; }}
         QPushButton#primary:hover {{ background: {rgba(c.accent.lighter(112))}; }}
-        QPushButton#primary:disabled {{ background: {rgba(c.hover)}; color: {rgba(c.muted)}; }}
+        QPushButton#primary:focus {{ border: 2px solid {rgba(c.focus if theme.contrast(c.focus, c.accent) >= 1.5 else c.text)};
+            padding: 4px 14px; }}
+        QPushButton#primary:disabled {{ background: {rgba(c.hover)}; color: {rgba(theme.mix(c.text, c.window, 0.6))}; }}
         QPushButton#flat {{ background: transparent; border: none; padding: 4px 10px; color: {rgba(c.muted)}; }}
         QPushButton#flat:hover {{ color: {rgba(c.text)}; background: {rgba(c.hover)}; }}
+        QPushButton#flat:focus {{ color: {rgba(c.text)}; border: 1px solid {rgba(c.focus)}; padding: 3px 9px; }}
+        QListWidget::indicator, QTreeWidget::indicator {{ width: 16px; height: 16px; border-radius: 4px;
+            border: 1px solid {rgba(c.muted)}; background: {rgba(c.window)}; }}
+        QListWidget::indicator:hover, QTreeWidget::indicator:hover {{ border-color: {rgba(c.text)}; }}
+        QListWidget::indicator:checked, QTreeWidget::indicator:checked {{ border-color: {rgba(c.accent)};
+            background: {rgba(c.accent)}; image: url("{icons.file("check", c.accent_text, 16)}"); }}
         QToolButton#titleButton {{ border: none; border-radius: 7px; background: transparent; font-size: 13px;
             color: {rgba(c.muted)}; }}
         QToolButton#titleButton:hover {{ background: #e5484d; color: white; }}
@@ -91,6 +101,16 @@ def stylesheet(c: theme.Colors) -> str:
         QToolTip {{ background: {rgba(c.window)}; color: {rgba(c.text)}; border: 1px solid {rgba(c.border)};
             border-radius: 6px; padding: 4px 8px; }}
     """
+
+
+def lift(widget: QWidget, colors: theme.Colors) -> QWidget:
+    """A soft shadow under a card, so it rises a little from the window."""
+    shadow = QGraphicsDropShadowEffect(widget)
+    shadow.setBlurRadius(18)
+    shadow.setOffset(0, 2)
+    shadow.setColor(QColor(0, 0, 0, 80 if colors.dark else 30))
+    widget.setGraphicsEffect(shadow)
+    return widget
 
 
 def keycap(keys: str) -> QLabel:
@@ -149,6 +169,7 @@ class TitleBar(QWidget):
         self.close_btn.setObjectName("titleButton")
         self.close_btn.setIcon(icons.icon("close", colors.muted, None, 16))
         self.close_btn.setToolTip(_("Cerrar"))
+        self.close_btn.setAccessibleName(_("Cerrar"))
         self.close_btn.setFixedSize(30, 28)
         self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.close_btn.clicked.connect(self.close_clicked.emit)
@@ -199,7 +220,8 @@ class Switch(QCheckBox):
         super().__init__()
         self.colors = colors
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(40, 22)
+        self.setFixedSize(46, 28)  # room for the focus ring around the 40x22 track
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # a click doesn't leave a ring behind
         self._pos = 1.0 if checked else 0.0
         self.setChecked(checked)
         self._anim = QPropertyAnimation(self, b"knob", self)
@@ -226,13 +248,18 @@ class Switch(QCheckBox):
         return self.rect().contains(pos)
 
     def sizeHint(self) -> QSize:
-        return QSize(40, 22)
+        return QSize(46, 28)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         c = self.colors
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        if self.hasFocus():
+            p.setPen(QPen(c.focus, 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            ring = r.adjusted(-2.5, -2.5, 2.5, 2.5)
+            p.drawRoundedRect(ring, ring.height() / 2, ring.height() / 2)
         off = QColor(c.muted)
         off.setAlpha(110)
         on = QColor(c.accent)
