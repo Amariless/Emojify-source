@@ -53,7 +53,7 @@ they want by typing a word in their own language.
 - Emoji rendering: system emoji font on Linux (Noto Color Emoji usually), bundled Twemoji (COLR, FreeType)
   on Windows. Glyphs the fonts cannot draw are hidden.
 - Releases are built in CI for Linux and Windows and published to the public repo
-  Amariless/Emojify-releases; source stays private.
+  Amariless/Emojify; source stays private.
 - Not distributed through Flathub or Snap: the insertion mechanism needs input-device and compositor access
   that sandboxes do not grant.
 

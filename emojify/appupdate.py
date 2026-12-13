@@ -7,8 +7,8 @@ import re
 
 from . import __version__
 
-LATEST_API = "https://api.github.com/repos/Amariless/Emojify-releases/releases/latest"
-RELEASES_PAGE = "https://github.com/Amariless/Emojify-releases/releases/latest"
+LATEST_API = "https://api.github.com/repos/Amariless/Emojify/releases/latest"
+RELEASES_PAGE = "https://github.com/Amariless/Emojify/releases/latest"
 
 
 def _parse(version: str) -> tuple[int, ...]:

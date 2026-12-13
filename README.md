@@ -19,7 +19,7 @@ navegador, la terminal… Sin copiar y pegar a mano.
 ### Windows 10 / 11
 
 Descarga `Emojify-<versión>-windows-setup.exe` de la
-[página de descargas](https://github.com/Amariless/Emojify-releases/releases/latest) y ejecútalo. Se instala
+[página de descargas](https://github.com/Amariless/Emojify/releases/latest) y ejecútalo. Se instala
 solo para tu usuario (no pide permisos de administrador), arranca con Windows y queda en la bandeja del
 sistema. También hay una versión portable (`.zip`). Se desinstala desde *Configuración → Aplicaciones*.
 
