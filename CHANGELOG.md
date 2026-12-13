@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 1.2.1
 
 - **Bienvenida:** la primera vez que se abre Emojify, una ventanita deja elegir idioma, tema, tono de piel,
   dónde aparece el selector, si se cierra al elegir y si arranca al iniciar sesión.
@@ -26,8 +26,6 @@
 - **Animaciones:** la selección se desliza entre celdas, la pestaña y la categoría activas se deslizan, el
   contenido aparece con un fundido corto al cambiar de categoría y las ventanas aparecen suavemente.
   Siguen el interruptor «Animaciones» y la velocidad de animación de Plasma.
-- Arreglado: arrastrar el selector desde el asa soltaba el teclado y lo que escribías iba al chat (con
-  «Cerrar al elegir» desactivado).
 - Linux, versión autónoma: usa los colores del tema de Plasma aunque estén escritos como `#rrggbb`
   (Caelestia y similares), y los sigue si cambian.
 

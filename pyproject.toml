@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "emojify"
-version = "1.2.0"
+version = "1.2.1"
 description = "Selector de emojis para KDE Plasma y Windows que inserta el emoji directamente en la ventana activa"
 readme = "README.md"
 requires-python = ">=3.11"
