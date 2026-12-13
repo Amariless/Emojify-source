@@ -10,3 +10,12 @@ emojify/resources/fonts/
 packaging/windows/emojify.ico
 e2e-*/
 fonts/
+
+# Local tooling and notes
+graphify-out/
+CLAUDE.md
+.claude/
+.impeccable/
+desktop.ini
+PLAN.md
+.continue/
