@@ -312,7 +312,7 @@ Ejecutar sin instalar, desde el repo:
 python -m emojify --daemon
 ```
 
-Copyright © 2026 Amariles. Todos los derechos reservados (ver `LICENSE`). Los datos de emojis son de
+Copyright © 2026 Amariles. Licencia MIT (ver `LICENSE`). Los datos de emojis son de
 Emojibase (MIT) y Unicode CLDR (licencia Unicode).
 
 ## Créditos
