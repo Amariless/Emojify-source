@@ -39,24 +39,36 @@ def max_distance(token: str) -> int:
 
 def distance(a: str, b: str, limit: int) -> int:
     """Optimal string alignment distance, returns limit + 1 as soon as it is exceeded."""
-    if abs(len(a) - len(b)) > limit:
+    lb = len(b)
+    if abs(len(a) - lb) > limit:
         return limit + 1
     prev2: list[int] = []
-    prev = list(range(len(b) + 1))
-    for i in range(1, len(a) + 1):
-        cur = [i] + [0] * len(b)
-        best = cur[0]
-        ai = a[i - 1]
-        for j in range(1, len(b) + 1):
-            cost = 0 if ai == b[j - 1] else 1
-            v = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
-            if i > 1 and j > 1 and ai == b[j - 2] and a[i - 2] == b[j - 1]:
-                v = min(v, prev2[j - 2] + 1)
-            cur[j] = v
-            best = min(best, v)
+    prev = list(range(lb + 1))
+    a_prev = ""
+    for i, ai in enumerate(a, 1):
+        cur = [i] * (lb + 1)
+        best = i
+        left = i  # cur[j - 1]
+        diag = prev[0]  # prev[j - 1]
+        b_prev = ""
+        for j, bj in enumerate(b, 1):
+            up = prev[j]
+            v = diag if ai == bj else diag + 1
+            if up + 1 < v:
+                v = up + 1
+            if left + 1 < v:
+                v = left + 1
+            if ai == b_prev and a_prev == bj and i > 1 and prev2[j - 2] + 1 < v:
+                v = prev2[j - 2] + 1
+            cur[j] = left = v
+            if v < best:
+                best = v
+            diag = up
+            b_prev = bj
         if best > limit:
             return limit + 1
         prev2, prev = prev, cur
+        a_prev = ai
     return prev[-1]
 
 
@@ -96,6 +108,13 @@ class SearchIndex:
                 postings[tok].append(i)
         self._postings = {tok: tuple(ids) for tok, ids in postings.items()}
         self._vocab = sorted(postings)
+        # Fuzzy matching only looks at tokens that share the first or second letter (or the swapped pair).
+        self._by_first: dict[str, list[str]] = defaultdict(list)
+        self._by_second: dict[str, list[str]] = defaultdict(list)
+        for tok in self._vocab:
+            self._by_first[tok[0]].append(tok)
+            if len(tok) > 1:
+                self._by_second[tok[1]].append(tok)
         self._fuzzy_cache: dict[str, dict[str, int]] = {}
         self._emoticons: dict[str, list[int]] = defaultdict(list)
         self._shortcodes: dict[str, list[int]] = defaultdict(list)
@@ -124,13 +143,14 @@ class SearchIndex:
         found: dict[str, int] = {}
         if limit:
             n = len(qt)
-            for tok in self._vocab:
+            near = dict.fromkeys(self._by_first.get(qt[0], ()))
+            near.update(dict.fromkeys(self._by_second.get(qt[1], ())))
+            near.update(dict.fromkeys(t for t in self._by_first.get(qt[1], ()) if t[1:2] == qt[0]))
+            for tok in near:
                 if len(tok) < n - limit:
                     continue
                 # Compare with the whole token and with a same-length prefix so a
                 # typo while still typing ("corazn" -> "corazon") is tolerated.
-                if tok[0] != qt[0] and tok[:2] != qt[1::-1] and (len(tok) < 2 or tok[1] != qt[1]):
-                    continue
                 d = distance(qt, tok, limit)
                 if len(tok) > n:
                     d = min(d, distance(qt, tok[:n], limit))
@@ -178,12 +198,13 @@ class SearchIndex:
                     if any(q in n for n in entry.names):
                         candidates.add(i)
 
+            memo: dict[tuple[str, str], int] = {}  # name words repeat across emojis
             for i in candidates:
                 entry = self._entries[i]
                 matched = all(i in hits for hits in per_token)
                 typos = sum(hits[i] for hits in per_token) if matched else None
                 # Popularity only reorders inside a tier (tiers are >= 50 apart).
-                score = self._score(entry, q, q_tokens, typos) + 30 * entry.emoji.popularity
+                score = self._score(entry, q, q_tokens, typos, memo) + 30 * entry.emoji.popularity
                 scores[i] = max(scores.get(i, 0), score)
 
         ranked = sorted(
@@ -198,7 +219,8 @@ class SearchIndex:
         return result[:limit] if limit else result
 
     @staticmethod
-    def _score(entry: _Entry, q: str, q_tokens: list[str], typos: int | None) -> float:
+    def _score(entry: _Entry, q: str, q_tokens: list[str], typos: int | None,
+               memo: dict[tuple[str, str], int] | None = None) -> float:
         """`typos` is None when the emoji only matched as a name substring."""
         if q in entry.custom:
             return CUSTOM
@@ -224,11 +246,18 @@ class SearchIndex:
             return KEYWORD_PREFIX
         # Typos: prefer emojis whose *name* is close to the query over keyword hits.
         name_typos = 0
+        memo = {} if memo is None else memo
         for qt in q_tokens:
             limit = max_distance(qt)
-            best = min((distance(qt, w if len(w) <= len(qt) else w[: len(qt)], limit) for w in entry.name_words),
-                       default=limit + 1)
-            best = min(best, min((distance(qt, w, limit) for w in entry.name_words), default=limit + 1))
+            best = limit + 1
+            for w in entry.name_words:
+                d = memo.get((qt, w))
+                if d is None:
+                    d = distance(qt, w, limit)
+                    if len(w) > len(qt):
+                        d = min(d, distance(qt, w[: len(qt)], limit))
+                    memo[(qt, w)] = d
+                best = min(best, d)
             if best > limit:
                 return FUZZY - 40 * typos
             name_typos += best
