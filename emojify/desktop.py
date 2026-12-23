@@ -49,7 +49,7 @@ def desktop_names() -> list[str]:
 
 
 def detect() -> str:
-    """Backend id: windows | kde | x11 | gnome | sway | hyprland | wayland."""
+    """Backend id: windows | kde | x11 | gnome | sway | hyprland | river | wayland."""
     if WINDOWS:
         return "windows"
     names = desktop_names()
@@ -63,7 +63,19 @@ def detect() -> str:
         return "sway"
     if "gnome" in names or "ubuntu" in names or "unity" in names:
         return "gnome"
+    if "river" in names:
+        return "river"
     return "wayland"
+
+
+def compositor() -> str:
+    """Wayland compositors without their own backend, for the shortcut instructions:
+    niri | labwc | wayfire | cosmic | "" (unknown)."""
+    names = desktop_names()
+    for name, env in (("niri", "NIRI_SOCKET"), ("labwc", "LABWC_PID"), ("wayfire", "WAYFIRE_SOCKET"), ("cosmic", "")):
+        if name in names or (env and os.environ.get(env)):
+            return name
+    return ""
 
 
 def pretty_name() -> str:
@@ -71,7 +83,8 @@ def pretty_name() -> str:
     known = {"x-cinnamon": "Cinnamon", "cinnamon": "Cinnamon", "xfce": "XFCE", "mate": "MATE", "lxqt": "LXQt",
              "lxde": "LXDE", "gnome": "GNOME", "ubuntu": "Ubuntu", "kde": "Plasma", "sway": "Sway",
              "hyprland": "Hyprland", "budgie": "Budgie", "pantheon": "Pantheon", "cosmic": "COSMIC",
-             "deepin": "Deepin", "unity": "Unity", "niri": "niri", "wayfire": "Wayfire", "labwc": "labwc"}
+             "deepin": "Deepin", "unity": "Unity", "niri": "niri", "wayfire": "Wayfire", "labwc": "labwc",
+             "river": "river"}
     if WINDOWS:
         return "Windows"
     names = desktop_names()
@@ -285,8 +298,8 @@ def current() -> Desktop:
         else:
             from . import wayland
 
-            cls = {"gnome": wayland.GnomeDesktop, "sway": wayland.SwayDesktop,
-                   "hyprland": wayland.HyprlandDesktop}.get(kind, wayland.WaylandDesktop)
+            cls = {"gnome": wayland.GnomeDesktop, "sway": wayland.SwayDesktop, "hyprland": wayland.HyprlandDesktop,
+                   "river": wayland.RiverDesktop}.get(kind, wayland.WaylandDesktop)
         _current = cls()
     return _current
 

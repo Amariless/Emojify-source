@@ -24,6 +24,7 @@ DESKTOP_VARS = ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION",
     ({"XDG_CURRENT_DESKTOP": "sway", "WAYLAND_DISPLAY": "wayland-1", "SWAYSOCK": "/run/s"}, "sway"),
     ({"XDG_CURRENT_DESKTOP": "Hyprland", "WAYLAND_DISPLAY": "wayland-1"}, "hyprland"),
     ({"XDG_CURRENT_DESKTOP": "niri", "WAYLAND_DISPLAY": "wayland-1"}, "wayland"),
+    ({"XDG_CURRENT_DESKTOP": "river", "WAYLAND_DISPLAY": "wayland-1"}, "river"),
 ])
 def test_detect(monkeypatch, env, expected):
     for var in DESKTOP_VARS:
@@ -96,6 +97,23 @@ def test_hyprland_conflict(monkeypatch):
     monkeypatch.setattr(h, "_ctl", lambda *a: json.dumps(binds))
     assert "wofi-emoji" in h.shortcut_conflict("Meta+.")
     assert h.shortcut_conflict("Meta+,") == ""  # our own binding
+
+
+def test_compositor_config_lines():
+    assert wayland.config_lines("Meta+.", "niri")["line"] == 'Super+Period { spawn "emojify"; }'
+    assert wayland.config_lines("Meta+Ctrl+E", "labwc")["line"] == (
+        '<keybind key="W-C-e"><action name="Execute" command="emojify"/></keybind>')
+    assert wayland.config_lines("Meta+.", "wayfire")["line"] == "binding_emojify = <super> KEY_DOT"
+    assert wayland.RiverDesktop.river_parts("Meta+.") == ("Super", "period")
+
+
+def test_compositor_help_names_the_file(monkeypatch):
+    for var in DESKTOP_VARS + ("NIRI_SOCKET", "LABWC_PID", "WAYFIRE_SOCKET"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    for name, needle in (("niri", "config.kdl"), ("labwc", "rc.xml"), ("Wayfire", "wayfire.ini"), ("COSMIC", "COSMIC")):
+        monkeypatch.setenv("XDG_CURRENT_DESKTOP", name)
+        assert needle in wayland.WaylandDesktop().shortcut_help("Meta+.")
 
 
 def test_missing_tool_is_not_a_conflict():

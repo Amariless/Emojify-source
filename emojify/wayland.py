@@ -80,6 +80,31 @@ def gtk_accel(sequence: str) -> str:
     return "".join(names[m] for m in ("super", "ctrl", "alt", "shift") if m in mods) + key if key else ""
 
 
+EVDEV_KEYS = {"period": "KEY_DOT", "comma": "KEY_COMMA", "semicolon": "KEY_SEMICOLON", "space": "KEY_SPACE",
+              "slash": "KEY_SLASH", "minus": "KEY_MINUS", "equal": "KEY_EQUAL", "apostrophe": "KEY_APOSTROPHE"}
+
+
+def config_lines(sequence: str, compositor: str) -> dict[str, str]:
+    """The exact config text for compositors whose shortcuts live in a file (never edited by Emojify)."""
+    mods, key = parse_sequence(sequence)
+    order = [m for m in ("super", "ctrl", "alt", "shift") if m in mods]
+    if compositor == "niri":
+        names = {"super": "Super", "ctrl": "Ctrl", "alt": "Alt", "shift": "Shift"}
+        combo = "+".join([names[m] for m in order] + [key.capitalize()])
+        return {"line": f'{combo} {{ spawn "emojify"; }}',
+                "rule": 'window-rule { match app-id="^emojify$"; open-floating true; }'}
+    if compositor == "labwc":
+        names = {"super": "W", "ctrl": "C", "alt": "A", "shift": "S"}
+        combo = "-".join([names[m] for m in order] + [key])
+        return {"line": f'<keybind key="{combo}"><action name="Execute" command="emojify"/></keybind>'}
+    if compositor == "wayfire":
+        names = {"super": "<super>", "ctrl": "<ctrl>", "alt": "<alt>", "shift": "<shift>"}
+        evdev = EVDEV_KEYS.get(key, f"KEY_{key.upper()}")
+        return {"line": f"binding_emojify = {' '.join(names[m] for m in order)} {evdev}",
+                "line2": "command_emojify = emojify"}
+    return {}
+
+
 def gvariant_str(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
@@ -294,6 +319,26 @@ class WaylandDesktop(Desktop):
 
     def _register(self, sequence: str, exec_path: str) -> str | None:
         return None
+
+    def shortcut_help(self, sequence: str) -> str:
+        from .desktop import compositor
+
+        which = compositor()
+        lines = config_lines(sequence, which)
+        if which == "niri":
+            return _("En niri, añade dentro de binds en ~/.config/niri/config.kdl: {line} (la configuración de fábrica "
+                     "usa Mod+Period para otra acción: cámbiala o elige otra tecla). Para que la ventana flote: {rule}"
+                     ).format(**lines)
+        if which == "labwc":
+            return _("En labwc, añade dentro de <keyboard> en ~/.config/labwc/rc.xml: {line} y ejecuta "
+                     "labwc --reconfigure.").format(**lines)
+        if which == "wayfire":
+            return _("En Wayfire, añade en la sección [command] de ~/.config/wayfire.ini: {line} y {line2}"
+                     ).format(**lines)
+        if which == "cosmic":
+            return _("En COSMIC: Configuración → Teclado → Atajos de teclado → Atajos personalizados → Añadir, "
+                     "con el comando {cmd}.").format(cmd="emojify")
+        return super().shortcut_help(sequence)
 
     def _registered(self, result: str | None, sequence: str) -> list[tuple[str, str]]:
         """Records the outcome of _register and returns what to tell the user."""
@@ -567,3 +612,40 @@ class HyprlandDesktop(WaylandDesktop):
             return str(json.loads(self._ctl("activewindow", "-j") or "{}").get("class", ""))
         except ValueError:
             return ""
+
+
+class RiverDesktop(WaylandDesktop):
+    """river: mapping and float rule added at runtime with riverctl (init file never touched)."""
+
+    id = "river"
+    shortcut_kind = "compositor"
+
+    @staticmethod
+    def river_parts(sequence: str) -> tuple[str, str]:
+        mods, key = parse_sequence(sequence)
+        names = {"super": "Super", "ctrl": "Control", "alt": "Alt", "shift": "Shift"}
+        return "+".join(names[m] for m in ("super", "ctrl", "alt", "shift") if m in mods) or "None", key
+
+    def _register(self, sequence: str, exec_path: str) -> str | None:
+        if shutil.which("riverctl") is None:
+            return None
+        mods, key = self.river_parts(sequence)
+        prev = getattr(self, "_bound", None)
+        if prev and prev != (mods, key):
+            run("riverctl", "unmap", "normal", *prev)
+        if run("riverctl", "map", "normal", mods, key, "spawn", exec_path) is None:
+            return None
+        log("river map", mods, key, exec_path)
+        self._bound = (mods, key)
+        # river 0.3 has rules; older releases had float filters.
+        if run("riverctl", "rule-add", "-app-id", "emojify", "float") is None:
+            run("riverctl", "float-filter-add", "app-id", "emojify")
+        return ""
+
+    setup = SwayDesktop.setup
+    set_shortcut = SwayDesktop.set_shortcut
+
+    def shortcut_help(self, sequence: str) -> str:
+        mods, key = self.river_parts(sequence)
+        return _("Emojify añade el atajo al iniciar. Para tenerlo siempre, pon en tu init de river: "
+                 "riverctl map normal {mods} {key} spawn emojify").format(mods=mods, key=key)
