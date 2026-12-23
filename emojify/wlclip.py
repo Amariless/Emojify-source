@@ -320,6 +320,11 @@ class DataControl(QObject):
             result = {pipes[r]: b"".join(c) for r, c in chunks.items() if r not in open_fds}
             for r in pipes:
                 os.close(r)
-            self._snapshot_ready.emit(done, result)
+            if self.sock is None:
+                return  # closed meanwhile: the app is quitting
+            try:
+                self._snapshot_ready.emit(done, result)
+            except RuntimeError:  # the Qt object was deleted while we read (shutdown)
+                pass
 
         threading.Thread(target=read_all, daemon=True).start()

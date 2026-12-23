@@ -225,6 +225,7 @@ class KeyCapture(QObject):
         self._repeat = QTimer(self, singleShot=True, timeout=self._do_repeat)
         self._beat = time.monotonic()
         self._heartbeat = QTimer(self, interval=250, timeout=self._tick)
+        self._watch = threading.Event()  # set while grabbed: the watchdog sleeps on it otherwise
         self._outside_check = QTimer(self, singleShot=True, interval=40, timeout=self._check_outside)
         self._own_press = 0.0  # last mouse/touch press Qt delivered to one of our windows
         self._click_at = 0.0  # last press read from the pointer devices
@@ -325,6 +326,7 @@ class KeyCapture(QObject):
             return
         self._repeat.stop()
         self._heartbeat.stop()
+        self._watch.clear()
         for d in self._keyboards:
             try:
                 d.ungrab()
@@ -382,6 +384,7 @@ class KeyCapture(QObject):
         self._enable(self._keyboards, True)
         self._beat = time.monotonic()
         self._heartbeat.start()
+        self._watch.set()
         log("keyboard grabbed")
         self.grabbed_changed.emit(True)
 
@@ -482,14 +485,28 @@ class KeyCapture(QObject):
             log("click outside")
             self.outside_click.emit()
 
+    def close(self) -> None:
+        """At quit: give the keyboard back and close the devices."""
+        if self.available:
+            self.stop()
+            self.watch_pointer(False)
+        for d in self._keyboards + self._pointers:
+            try:
+                d.close()
+            except OSError:
+                pass
+        self._keyboards, self._pointers = [], []
+
     # -- safety -----------------------------------------------------------------------
 
     def _tick(self) -> None:
         self._beat = time.monotonic()
 
     def _watchdog(self) -> None:
-        """Runs in a thread: if the UI hangs while holding the keyboard, release it."""
+        """Runs in a thread: if the UI hangs while holding the keyboard, release it. Sleeps on an event
+        while nothing is grabbed, so an idle Emojify never wakes up."""
         while True:
+            self._watch.wait()
             time.sleep(0.5)
             if self._grabbed and time.monotonic() - self._beat > WATCHDOG_S:
                 for d in list(self._keyboards):
@@ -498,3 +515,4 @@ class KeyCapture(QObject):
                     except OSError:
                         pass
                 self._grabbed = False
+                self._watch.clear()

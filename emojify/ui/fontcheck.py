@@ -106,10 +106,13 @@ def text_problems(texts: list[str], family: str, px: int = 24) -> dict[str, str]
         layout.createLine()
         layout.endLayout()
         for run in layout.glyphRuns():
-            if any(g == 0 for g in run.glyphIndexes()):
+            raw = run.rawFont()
+            # No font has these characters: Qt draws boxes with a font-less engine, whose familyName()
+            # crashes some distro builds of Qt (Debian/Ubuntu 6.8 with no Kannada font: ಠ_ಠ).
+            if any(g == 0 for g in run.glyphIndexes()) or not raw.fontTable("cmap"):
                 out[text] = MISSING
                 break
-            if "emoji" in run.rawFont().familyName().lower():
+            if "emoji" in raw.familyName().lower():
                 out[text] = COLOR
         # (MISSING wins over COLOR: the loop stops at the first missing glyph)
     return out
