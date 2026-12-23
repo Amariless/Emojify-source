@@ -103,9 +103,8 @@ jobs:
           curl -fsSL -o emojify/resources/fonts/Twemoji.Mozilla.ttf \
             https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf
       - name: Unit tests
+        # On the runner's real desktop: Qt's offscreen platform has no text fonts on Windows
         run: python -X faulthandler -m pytest -v
-        env:
-          QT_QPA_PLATFORM: offscreen
       - name: Emoji font probe
         run: python tools/win_fontprobe.py fontprobe
       - name: End-to-end (from source)
