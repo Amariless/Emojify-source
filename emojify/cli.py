@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 
@@ -105,6 +106,24 @@ def cmd_setup() -> int:
         config.save(cfg)
         win.set_autostart(cfg.system.autostart, exec_path())
         return 0
+    from . import desktop
+
+    desk = desktop.current()
+    print(f"Escritorio: {desk.name}")
+    config.save(cfg)
+    desk.set_autostart(cfg.system.autostart, exec_path())
+    if desk.id != "kde":
+        # X11: Emojify takes the shortcut itself when it starts. GNOME: a custom shortcut in its settings.
+        # Sway/Hyprland: a runtime binding, added by the daemon at every start.
+        desk._exec = exec_path()
+        if desk.shortcut_kind == "compositor" and desk.id == "gnome":
+            desk.set_shortcut(cfg.general.shortcut)
+        conflict = desk.conflict or desk.shortcut_conflict(cfg.general.shortcut)
+        print(f"Atajo: {cfg.general.shortcut.replace('Meta', 'Super')}" + (f" (ocupado: {conflict})" if conflict else ""))
+        if conflict or desk.shortcut_kind == "manual":
+            print(desk.shortcut_help(cfg.general.shortcut))
+        print("Inicio con la sesión:", "servicio systemd" if desk.uses_systemd_session() else "autostart XDG")
+        return 0
     from . import kde
 
     st = state.load()
@@ -113,8 +132,6 @@ def cmd_setup() -> int:
     kde.set_shortcut(cfg.general.shortcut)
     st.shortcut_conflict_resolved = True
     state.save(st)
-    config.save(cfg)
-    kde.set_autostart(cfg.system.autostart, exec_path())
     print(f"Script de KWin: {'activo' if running else 'NO cargado'}")
     print(f"Atajo: {cfg.general.shortcut}")
     for c in changes:
@@ -134,15 +151,13 @@ def cmd_unsetup() -> int:
 
         win.set_autostart(False, exec_path())
         return 0
-    from . import kde
+    from . import desktop
 
-    kde.uninstall_kwin_script()
-    kde.set_autostart(False, exec_path())
-    # Give Meta+. back to Plasma's emoji selector.
-    emojier = ["org.kde.plasma.emojier.desktop", "_launch", "Selector de emojis", "Selector de emojis"]
-    codes = kde.key_codes("Meta+.") + kde.key_codes("Meta+Ctrl+Alt+Shift+Space")
-    kde._set_foreign(emojier, codes)
-    print("Integración con KDE eliminada; Meta+. vuelve al selector de emojis de Plasma.")
+    desk = desktop.current()
+    desk.set_autostart(False, exec_path())
+    line = desk.unsetup()
+    if line:
+        print(line)
     return 0
 
 
@@ -152,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--daemon", action="store_true", help="iniciar en segundo plano sin mostrar la ventana")
     group.add_argument("--show", action="store_true", help="mostrar el selector (por defecto: alternar)")
     group.add_argument("--settings", action="store_true", help="abrir la ventana de ajustes")
+    group.add_argument("--welcome", action="store_true", help="abrir la ventana de bienvenida")
     group.add_argument("--update", action="store_true", help="descargar los datos de emojis más recientes")
     group.add_argument("--quit", action="store_true", help="cerrar la instancia en ejecución")
     group.add_argument("--setup", action="store_true", help="configurar la integración con el escritorio (atajo, inicio)")
@@ -174,6 +190,12 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_unsetup()
     if args.quit:
         return 0 if call_daemon("Quit") else 1
+    if args.welcome:
+        if call_daemon("Welcome"):
+            return 0
+        from .app import run_daemon
+
+        return run_daemon(show="welcome-window")
 
     if args.daemon:
         from .app import run_daemon
@@ -188,6 +210,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_daemon(show="welcome")
     method = "Settings" if args.settings else "Show" if args.show else "Toggle"
     margs = ["string:", "string:", "string:"] if method == "Toggle" else []
+    token = os.environ.get("XDG_ACTIVATION_TOKEN", "")
+    if method == "Toggle" and token:
+        # Run by the desktop's keybinding (GNOME, Sway...): the token lets the picker take the focus.
+        method, margs = "ToggleToken", [f"string:{token}"]
     if call_daemon(method, *margs):
         return 0
     from .app import run_daemon  # no instance running: become the daemon

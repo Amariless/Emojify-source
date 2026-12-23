@@ -16,7 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, builder, config, i18n, paths, state
-from ..desktop import WINDOWS, backend as desk
+from .. import desktop
+from ..desktop import WINDOWS
+
+desk = desktop.current()
 from ..i18n import _
 from ..emojidata import TONE_SWATCHES
 from . import icons, theme
@@ -45,6 +48,21 @@ METHOD_LABELS = {"paste": "Insertar en la ventana activa", "clipboard": "Solo co
 PAGES = [("general", "general", "General"), ("insertion", "insertion", "Inserción"),
          ("window", "window", "Apariencia"), ("system", "system", "Sistema"), ("about", "about", "Acerca de")]
 ICON_AUTHOR_URL = "https://www.flaticon.es/autores/sofyan-rofiq"
+
+
+def shortcut_hint(shortcut: str) -> str:
+    """What happens with the shortcut on this desktop, or why it doesn't work right now."""
+    if WINDOWS:
+        return _("En Windows, Win+. reemplaza al panel de emojis del sistema.")
+    if desk.conflict:
+        return "⚠ " + desk.shortcut_help(shortcut)
+    if desk.shortcut_kind == "kwin":
+        return _("Si otro programa lo usa, se le quita al aplicar y se avisa.")
+    if desk.shortcut_kind == "hook":
+        return _("Si otro programa ya lo usa, Emojify te avisa para que elijas otro.")
+    if desk.shortcut_kind == "compositor":
+        return _("Se guarda como atajo de tu escritorio; si ya lo usa otra acción, Emojify no la toca y te avisa.")
+    return desk.shortcut_help(shortcut)
 
 
 class SettingsWindow(CardMixin, QWidget):
@@ -107,9 +125,9 @@ class SettingsWindow(CardMixin, QWidget):
         """(Re)build from the live config, e.g. after edits to config.toml."""
         self.draft = copy.deepcopy(self.app.cfg)
         current = desk.get_shortcut()
-        if current and desk.key_text(current[0]) != self.draft.general.shortcut:
+        if current and current != self.draft.general.shortcut:
             # Changed in System Settings: KDE wins, mirror it into config.toml.
-            self.app.cfg.general.shortcut = self.draft.general.shortcut = desk.key_text(current[0])
+            self.app.cfg.general.shortcut = self.draft.general.shortcut = current
             self.app._applied["general"]["shortcut"] = self.draft.general.shortcut
             self.app.save_config()
         self.colors = theme.colors(self.app.cfg.window.theme, self.app.cfg.window.blur)
@@ -335,8 +353,7 @@ class SettingsWindow(CardMixin, QWidget):
         seq.setMinimumWidth(200)
         seq.keySequenceChanged.connect(
             lambda ks: self._set("general", "shortcut")(ks.toString(QKeySequence.SequenceFormat.PortableText)))
-        self._row(_("Atajo global"), seq, _("En Windows, Win+. reemplaza al panel de emojis del sistema.") if WINDOWS
-                  else _("Si otro programa lo usa, se le quita al aplicar y se avisa."))
+        self._row(_("Atajo global"), seq, shortcut_hint(g.shortcut))
 
         self._section(_("Al abrir"))
         self._row(_("Mostrar"), self._combo(OPEN_VIEW_LABELS, "general", "open_view"))
@@ -574,9 +591,12 @@ class SettingsWindow(CardMixin, QWidget):
         version.setOpenExternalLinks(True)
         version.hide()  # shown once there is something to say
         check = QPushButton(icons.icon("refresh", self.colors.text), " " + _("Buscar actualizaciones"))
+        welcome = QPushButton(_("Ver la bienvenida"))
+        welcome.clicked.connect(self.app.show_welcome)
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(check)
+        row.addWidget(welcome)
         row.addStretch(1)
         box.addSpacing(6)
         box.addLayout(row)

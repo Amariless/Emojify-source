@@ -1,4 +1,4 @@
-"""Windows desktop integration (counterpart of kde.py): notifications, autostart, shortcut.
+"""Windows desktop integration: notifications, autostart, shortcut.
 
 The shortcut needs no registration: the keyboard hook (winhook.py) reads it from the config,
 and it sees Win+. before the system emoji panel does.
@@ -9,6 +9,8 @@ from __future__ import annotations
 import winreg
 
 from PySide6.QtWidgets import QSystemTrayIcon
+
+from .desktop import Desktop
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "Emojify"
@@ -45,25 +47,41 @@ def set_autostart(enabled: bool, exec_path: str) -> None:
                 pass
 
 
-def get_shortcut() -> list[int]:
-    return []
+class WinDesktop(Desktop):
+    """The keyboard hook (winhook.py) owns the shortcut and the capture; the app places the picker,
+    which never activates (WS_EX_NOACTIVATE); SendInput types the text."""
 
+    id = "windows"
+    shortcut_kind = "hook"
+    places_window = True
+    focus_free = True
 
-def key_text(code: int) -> str:
-    return ""
+    def setup(self, first_run, cfg, exec_path, done) -> None:
+        if first_run:
+            set_autostart(cfg.system.autostart, exec_path)
+        done([])
 
+    set_tray = staticmethod(set_tray)
 
-def set_shortcut(sequence: str) -> list[str]:
-    return []
+    def make_capture(self, target):
+        from .winhook import WinCapture
 
+        return WinCapture(target)
 
-def free_shortcut(sequence: str) -> list[str]:
-    return []
+    def shortcut_conflict(self, sequence: str) -> str:
+        return ""  # the hook sees the keys before anyone else
 
+    def notify(self, summary: str, body: str = "", icon: str = "", timeout_ms: int = 4000) -> None:
+        notify(summary, body, timeout_ms)
 
-def install_kwin_script() -> bool:
-    return True
+    def set_autostart(self, enabled: bool, exec_path: str) -> None:
+        set_autostart(enabled, exec_path)
 
+    def diagnostics(self, app) -> list[tuple[str, bool, str]]:
+        from .i18n import _
 
-def start_ydotool_service() -> None:
-    pass
+        return [(_("Atajo y captura del teclado"), app.capture.available,
+                 _("Reinicia Emojify; si sigue fallando, otro programa bloquea los hooks de teclado."))]
+
+    def unsetup(self) -> str:
+        return ""

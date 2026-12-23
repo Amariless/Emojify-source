@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import Config
-from ..desktop import WINDOWS
+from .. import desktop
 from .. import extras, i18n
 from ..extras import KAOMOJI, SYMBOLS, ExtraGroup, Section
 from ..i18n import N_, _
@@ -28,7 +28,9 @@ from . import placement
 from . import icons
 from ..debug import log
 
-PICKER_CAPTION = "Emojify Picker"  # matched by the KWin script
+PICKER_CAPTION = "Emojify Picker"  # matched by the KWin script and the Sway/Hyprland window rules
+SELF_PLACED = desktop.current().places_window  # Windows, X11: the app positions the picker
+KWIN = desktop.current().id == "kde"  # the KWin script places it and reads commands from its title
 SHADOW = 18
 RADIUS = 14
 TONE_NAMES = ["Sin tono (amarillo)", "Claro", "Claro medio", "Medio", "Oscuro medio", "Oscuro"]  # translated on use
@@ -652,7 +654,7 @@ class Picker(QWidget):
         else:
             self.view = view
         self.refresh()
-        if WINDOWS:
+        if SELF_PLACED:
             self._place()
         if ms(140) > 0:
             effect = QGraphicsOpacityEffect(self)
@@ -677,7 +679,7 @@ class Picker(QWidget):
         QTimer.singleShot(150, self.shown.emit)
 
     def _place(self) -> None:
-        """Windows: flags and position are ours to set (on Plasma the KWin script does it)."""
+        """Windows and X11: flags and position are ours to set (on Plasma the KWin script does it)."""
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         if not self.cfg.window.show_in_taskbar:
             flags |= Qt.WindowType.Tool
@@ -694,7 +696,7 @@ class Picker(QWidget):
 
     def moveEvent(self, event) -> None:
         super().moveEvent(event)
-        if WINDOWS and self.isVisible() and not self._placing:
+        if SELF_PLACED and self.isVisible() and not self._placing:
             self._moved_timer.start()  # dragged: remember where, once it stops
 
     def _report_move(self) -> None:
@@ -703,7 +705,7 @@ class Picker(QWidget):
             self.moved.emit(where[0], str(where[1][0]), str(where[1][1]))
 
     def hideEvent(self, event) -> None:
-        if WINDOWS:
+        if SELF_PLACED:
             self._report_move()
         super().hideEvent(event)
         self.search.set_captured(False)
@@ -721,6 +723,9 @@ class Picker(QWidget):
         pins = ";".join(f"{screen}={x},{y}" for screen, (x, y) in self.st.pinned_pos.items())
         if command:
             self._seq += 1
+        if not KWIN:
+            self.setWindowTitle(PICKER_CAPTION)  # only the KWin script reads the rest
+            return
         focus = "nofocus" if self.passive or self.capture_mode else "focus"
         self.setWindowTitle(f"{PICKER_CAPTION}|{w.position}|{int(w.pinned)}|{pins}|{int(w.show_in_taskbar)}|"
                             f"{focus}|{self._seq}:{command}")

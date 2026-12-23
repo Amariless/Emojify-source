@@ -1,4 +1,5 @@
-"""KDE Plasma integration: KWin helper script, global shortcut, notifications, autostart."""
+"""KDE Plasma integration (Wayland and X11): KWin helper script, global shortcut through kglobalaccel,
+window placement and focus rules. On X11 the keyboard capture and the virtual keyboard come from x11.py."""
 
 from __future__ import annotations
 
@@ -9,14 +10,13 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import ICON_NAME, paths
+from . import paths
+from .desktop import Desktop, in_thread, session_type
 from .i18n import _
 
 KWIN_SCRIPT_ID = "emojify"
 KWIN_SCRIPT_DIR = paths._xdg("XDG_DATA_HOME", ".local/share") / "kwin" / "scripts" / KWIN_SCRIPT_ID
 SHORTCUT_ID = ["kwin", "emojify-toggle", "KWin", "Emojify: abrir el selector de emojis"]
-SERVICE_UNIT = "emojify.service"
-AUTOSTART_FILE = paths._xdg("XDG_CONFIG_HOME", ".config") / "autostart" / "emojify.desktop"
 
 
 def _run(*cmd: str, timeout: float = 5) -> str | None:
@@ -197,44 +197,7 @@ def set_shortcut(sequence: str) -> list[str]:
     return changes
 
 
-# --- notifications / autostart ------------------------------------------------
-
-def notify(summary: str, body: str = "", icon: str = ICON_NAME, timeout_ms: int = 4000) -> None:
-    # busctl comes with systemd, unlike notify-send (libnotify).
-    commands = (
-        ["busctl", "--user", "call", "--", "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
-         "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", "Emojify", "0", icon, summary, body, "0", "0",
-         str(timeout_ms)],
-        ["notify-send", "-a", "Emojify", "-i", icon, "-t", str(timeout_ms), "--", summary, body],
-    )
-    for cmd in commands:
-        try:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
-        except OSError:
-            continue
-
-
-def _systemd_unit_exists() -> bool:
-    out = _run("systemctl", "--user", "list-unit-files", SERVICE_UNIT, "--no-legend")
-    return bool(out and SERVICE_UNIT in out)
-
-
-def set_autostart(enabled: bool, exec_path: str) -> None:
-    if _systemd_unit_exists():
-        _run("systemctl", "--user", "enable" if enabled else "disable", SERVICE_UNIT)
-        AUTOSTART_FILE.unlink(missing_ok=True)
-        return
-    if enabled:
-        AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
-        AUTOSTART_FILE.write_text(
-            f"[Desktop Entry]\nType=Application\nName=Emojify\nIcon={ICON_NAME}\n"
-            f"Exec={exec_path} --daemon\nX-KDE-autostart-phase=2\nNoDisplay=true\n",
-            encoding="utf-8",
-        )
-    else:
-        AUTOSTART_FILE.unlink(missing_ok=True)
-
+# --- ydotool (older installs) ---------------------------------------------------
 
 def ydotool_service_active() -> bool:
     out = _run("systemctl", "--user", "is-active", "ydotool.service")
@@ -247,3 +210,91 @@ def start_ydotool_service() -> None:
         if _run("systemctl", "--user", "cat", unit) is not None:
             _run("systemctl", "--user", "enable", "--now", unit, timeout=10)
             return
+
+
+class KdeDesktop(Desktop):
+    """The KWin script owns the shortcut, places the picker, keeps it from taking the focus (window rule)
+    and reports every focus change."""
+
+    id = "kde"
+    shortcut_kind = "kwin"
+    places_window = False
+    focus_free = True
+    can_refocus = True
+    reports_activation = True
+
+    def setup(self, first_run, cfg, exec_path, done) -> None:
+        shortcut = cfg.general.shortcut
+
+        def work() -> list[tuple[str, str]]:
+            notes = []
+            if first_run:
+                changes = free_shortcut(shortcut)
+                if changes:
+                    notes.append((_("Emojify usa ahora {key}").format(key=shortcut), "\n".join(changes)))
+            running = install_kwin_script()
+            if first_run or get_shortcut() == []:
+                set_shortcut(shortcut)
+            if not running:
+                notes.append((_("Emojify: no se pudo cargar el script de KWin"),
+                              _("El atajo global no funcionará. Revisa Ajustes del sistema → Scripts de KWin.")))
+            return notes
+
+        in_thread(work, lambda notes: done(notes or []))
+
+    def get_shortcut(self) -> str:
+        codes = get_shortcut()
+        return key_text(codes[0]) if codes else ""
+
+    def set_shortcut(self, sequence: str) -> list[str]:
+        return set_shortcut(sequence)
+
+    def shortcut_conflict(self, sequence: str) -> str:
+        for code in key_codes(sequence) if sequence else []:
+            owner = shortcut_owner(code)
+            if len(owner) >= 4 and owner[:2] != SHORTCUT_ID[:2]:
+                return f"{owner[3]} ({owner[2]})"
+        return ""
+
+    def make_capture(self, target):
+        if session_type() == "x11":
+            from .x11 import X11Capture
+
+            return X11Capture(target, hotkey=False)  # kglobalaccel keeps the shortcut
+        from .keygrab import KeyCapture
+
+        return KeyCapture(target)
+
+    def keyboard(self):
+        if session_type() == "x11":
+            from .x11 import XTestKeyboard
+
+            return XTestKeyboard()
+        return None
+
+    def clipboard_without_focus(self, dc) -> bool:
+        return session_type() == "x11" or super().clipboard_without_focus(dc)
+
+    def uses_systemd_session(self) -> bool:
+        return True
+
+    def start_helpers(self) -> None:
+        start_ydotool_service()
+
+    def diagnostics(self, app) -> list[tuple[str, bool, str]]:
+        reinstall = _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado.")
+        rows = [(_("Pegado (teclado virtual)"), app.inserter.keyboard.available(), reinstall),
+                (_("Captura del teclado"), app.capture.available, reinstall)]
+        if session_type() == "wayland":
+            rows.append((_("Portapapeles sin foco (data-control)"), bool(app.dc and app.dc.available),
+                         _("Necesita Plasma 6 en Wayland.")))
+        rows.append((_("Script de KWin (atajo y posición)"), kwin_script_loaded(), _("Ejecuta:") + " emojify --setup"))
+        return rows
+
+    def unsetup(self) -> str:
+        uninstall_kwin_script()
+        # Give Meta+. back to Plasma's emoji selector.
+        emojier = ["org.kde.plasma.emojier.desktop", "_launch", "Selector de emojis", "Selector de emojis"]
+        _set_foreign(emojier, key_codes("Meta+.") + key_codes("Meta+Ctrl+Alt+Shift+Space"))
+        return "Integración con KDE eliminada; Meta+. vuelve al selector de emojis de Plasma."
+

@@ -49,6 +49,8 @@ SVG: dict[str, str] = {
     "texts": f'<path d="M4 20h4.2L19.4 8.8a2.1 2.1 0 0 0-3-3L5.2 17v3z" {_S}/><path d="M14.5 7.7l3 3M12.5 20H20" {_S}/>',
     "check": '<path d="M5.5 12.5l4.2 4.2L18.5 7.8" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>',
     "plus": f'<path d="M12 5v14M5 12h14" {_S}/>',
+    "warning": f'<path d="M10.3 4.3a2 2 0 0 1 3.4 0l7.6 13.2a2 2 0 0 1-1.7 3H4.4a2 2 0 0 1-1.7-3z" {_S}/>'
+               f'<path d="M12 9.5v4.2" {_S}/><circle cx="12" cy="17" r="1.1"/>',
     "chevron_down": f'<path d="M6.5 9.5 12 15l5.5-5.5" {_S}/>',
     "chevron_up": f'<path d="M6.5 14.5 12 9l5.5 5.5" {_S}/>',
     "open": f'<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" {_S}/>',

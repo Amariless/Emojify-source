@@ -213,12 +213,16 @@ class Inserter(QObject):
     IDLE, WAIT_FOCUS, PASTING, RESTORE = range(4)
 
     def __init__(self, cfg: Config, picker_active: Callable[[], bool] = lambda: False,
-                 clip: DataControl | None = None) -> None:
+                 clip: DataControl | None = None, keyboard=None, restore_ok: bool = True) -> None:
+        """`keyboard`: the desktop's own virtual keyboard (XTest, Wayland virtual-keyboard), used when it
+        works; otherwise our uinput keyboard (or ydotoold). `restore_ok`: the clipboard can be set without
+        the focus (data-control, X11), so the user's clipboard can be put back after pasting."""
         super().__init__()
         self.cfg = cfg
         self.picker_active = picker_active
         self.dc = clip if clip is not None and clip.available else None
-        self.keyboard = Keyboard()
+        self.keyboard = keyboard if keyboard is not None and keyboard.available() else Keyboard()
+        self.restore_ok = restore_ok
         self._state = self.IDLE
         self._text = ""
         self._queue: list[str] = []
@@ -242,7 +246,7 @@ class Inserter(QObject):
 
     def snapshot(self) -> None:
         """Remember the user's clipboard (in the background), to put it back after pasting."""
-        if (self._state != self.IDLE or self._snapshotting or self.cfg.insertion.keep_in_clipboard
+        if (self._state != self.IDLE or self._snapshotting or self._keep
                 or self.cfg.insertion.method != "paste"):
             return
         self._copied = False  # a new snapshot: whatever is on the clipboard now is what goes back
@@ -305,8 +309,15 @@ class Inserter(QObject):
             return
         set_clipboard_text(text)
 
+    @property
+    def _keep(self) -> bool:
+        """The emoji stays on the clipboard (configured, or the clipboard can't be set without the focus)."""
+        return self.cfg.insertion.keep_in_clipboard or not self.restore_ok
+
     def _is_terminal(self, window_class: str) -> bool:
-        return window_class.lower() in {c.lower() for c in self.cfg.insertion.terminals}
+        """`window_class` may hold several names separated by "|" (X11: instance|class)."""
+        terminals = {c.lower() for c in self.cfg.insertion.terminals}
+        return any(name.lower() in terminals for name in window_class.split("|") if name)
 
     # -- pasting --------------------------------------------------------------------
 
@@ -321,11 +332,11 @@ class Inserter(QObject):
             return
         if not self.keyboard.available():
             self.set_plain(text)
-            self.finished.emit(False, _("No se puede simular el teclado: el emoji quedó en el portapapeles."))
+            self.finished.emit(False, _("Copiado al portapapeles: pégalo con Ctrl+V (Emojify no puede pegar solo aquí)."))
             return
         log("insert", text, "target", target_class, "focused" if focused else "after focus change")
         self._restore_timer.stop()  # still holding the user's original clipboard from the last batch
-        if self.cfg.insertion.keep_in_clipboard:
+        if self._keep:
             self._saved = None
         elif self._saved is None:
             self.snapshot()  # requests the data before we replace it
@@ -414,10 +425,12 @@ class Inserter(QObject):
         self._state = self.IDLE
         saved, self._saved = self._saved, None
         self._copied = False
-        log("restore clipboard", "keep emoji" if self.cfg.insertion.keep_in_clipboard else
-            f"{len(saved)} formats" if saved is not None else "nothing saved")
-        if self.cfg.insertion.keep_in_clipboard:
-            self.set_plain(self._text)
+        log("restore clipboard", "keep emoji" if self._keep else
+            f"{len(saved) if isinstance(saved, dict) else len(saved.formats())} formats" if saved is not None
+            else "nothing saved")
+        if self._keep:
+            if self.restore_ok:
+                self.set_plain(self._text)  # a plain copy, so clipboard managers keep it
         elif isinstance(saved, dict):
             if saved:
                 self.dc.set(saved)

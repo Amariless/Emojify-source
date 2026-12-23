@@ -17,7 +17,8 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from . import APP_ID, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__, builder, config, emojidata, i18n, paths, state
 from .cli import UP_TO_DATE, UPDATED_NO_NEW, update_data
 from .debug import install_error_log, log
-from .desktop import WINDOWS, backend as desk
+from . import desktop
+from .desktop import WINDOWS
 from .i18n import _
 from .search import SearchIndex
 from .ui import fontcheck, theme
@@ -25,6 +26,8 @@ from .ui.effects import kwindoweffects
 from .ui.picker import EMOJI, Picker
 
 UPDATE_INTERVAL_DAYS = 1  # check the Emojibase/CLDR versions once a day
+
+desk = desktop.current()  # this desktop's integration (kde.py, x11.py, wayland.py or win.py)
 
 
 def exec_path() -> str:
@@ -55,6 +58,13 @@ class Bus(QObject):
     def Toggle(self, window_class: str, window_id: str, caption: str) -> None:
         QTimer.singleShot(0, lambda: self.app.toggle(window_class))
 
+    @Slot(str)
+    def ToggleToken(self, token: str) -> None:
+        """`emojify` run by the desktop's own keybinding (GNOME, Sway...), with its activation token."""
+        if token:
+            os.environ["XDG_ACTIVATION_TOKEN"] = token  # Qt uses it for the next window activation
+        QTimer.singleShot(0, lambda: self.app.toggle(""))
+
     @Slot()
     def Show(self) -> None:
         QTimer.singleShot(0, lambda: self.app.show_picker(""))
@@ -78,6 +88,10 @@ class Bus(QObject):
     @Slot(str, str, str)
     def Moved(self, screen: str, x: str, y: str) -> None:
         self.app.on_moved(screen, x, y)
+
+    @Slot()
+    def Welcome(self) -> None:
+        QTimer.singleShot(0, self.app.show_welcome)
 
     @Slot()
     def Settings(self) -> None:
@@ -115,31 +129,34 @@ class EmojifyApp(QObject):
         self._update_done.connect(self._update_finished)
         self._app_update_done.connect(self._app_update_finished)
         self.latest_version = ""  # newest Emojify release seen online
+        self._told: dict[str, float] = {}  # insertion problems already notified, and when
 
         kwindoweffects.blur_available()  # binds the Wayland blur manager early
         self.picker_focused = False  # as reported by KWin (Qt learns about focus changes later)
+        self.desk = desk
+        self.capture = desk.make_capture(lambda: self.picker.search) or desktop.null_capture()
         if WINDOWS:
-            from .winhook import WinCapture, WinInserter
+            from .winhook import WinInserter
 
             self.dc = None
             self.inserter = WinInserter(self.cfg)
         else:
             from .insert import Inserter
-            from .wlclip import DataControl
 
-            self.dc = DataControl()  # clipboard without the focus
-            self.inserter = Inserter(self.cfg, picker_active=lambda: self.picker_focused, clip=self.dc)
+            self.dc = None
+            if desk.session == "wayland":
+                from .wlclip import DataControl
+
+                self.dc = DataControl()  # clipboard without the focus
+            self.inserter = Inserter(self.cfg, picker_active=lambda: self.picker_focused, clip=self.dc,
+                                     keyboard=desk.keyboard(),
+                                     restore_ok=desk.clipboard_without_focus(self.dc) or desk.session == "x11")
         self.inserter.finished.connect(self._insert_finished)
         self.inserter.batch_done.connect(self._batch_done)
         self.inserter.need_target_focus.connect(lambda: self.picker.focus_target())
         self.picker = self._make_picker()
-        if WINDOWS:
-            self.capture = WinCapture(lambda: self.picker.search)
+        if hasattr(self.capture, "hotkey"):  # Windows and X11: the app itself owns the shortcut
             self.capture.hotkey.connect(self._hotkey)
-        else:
-            from .keygrab import KeyCapture
-
-            self.capture = KeyCapture(lambda: self.picker.search)
         self.capture.set_shortcut(self.cfg.general.shortcut)
         self.capture.shortcut.connect(lambda: self.picker.dismiss())
         self.capture.system_key.connect(lambda: self.picker.dismiss())
@@ -191,53 +208,38 @@ class EmojifyApp(QObject):
     # -- desktop integration ----------------------------------------------------
 
     def setup_desktop(self) -> None:
-        """Idempotent: KWin helper, shortcut, position mode, virtual keyboard."""
+        """Idempotent, at every start: shortcut, window rules, KWin script... Slow parts (KWin can take
+        seconds to load its script) run in a thread inside the backend, never on the UI thread."""
         first_run = not self.st.shortcut_conflict_resolved
+        if first_run:
+            self.st.shortcut_conflict_resolved = True
+            state.save(self.st)
+
+        def done(notes: list[tuple[str, str]]) -> None:
+            for summary, body in notes:
+                desk.notify(summary, body)
+
+        desk.setup(first_run, self.cfg, exec_path(), done)
         if WINDOWS:
-            if first_run:
-                self.st.shortcut_conflict_resolved = True
-                state.save(self.st)
-                desk.set_autostart(self.cfg.system.autostart, exec_path())
             if not self.capture.available:
                 desk.notify(_("Emojify: no se pudo instalar el atajo de teclado"), "")
             return
-        if first_run:
-            changes = desk.free_shortcut(self.cfg.general.shortcut)
-            self.st.shortcut_conflict_resolved = True
-            state.save(self.st)
-            if changes:
-                desk.notify(_("Emojify usa ahora {key}").format(key=self.cfg.general.shortcut), "\n".join(changes))
-        running = desk.install_kwin_script()
-        if first_run or desk.get_shortcut() == []:
-            desk.set_shortcut(self.cfg.general.shortcut)
-        if not running:
-            desk.notify(_("Emojify: no se pudo cargar el script de KWin"),
-                       _("El atajo global no funcionará. Revisa Ajustes del sistema → Scripts de KWin."))
         if self.cfg.insertion.method == "paste" and not self.inserter.keyboard.available():
-            desk.start_ydotool_service()  # older installs: ydotoold can still paste for us
-            QTimer.singleShot(1500, self._check_keyboard)
+            desk.start_helpers()  # older installs: ydotoold can still paste for us
+            if first_run or desk.id == "kde":
+                QTimer.singleShot(1500, self._check_keyboard)
 
     def diagnostics(self) -> list[tuple[str, bool, str]]:
         """(what, works, how to fix it) for the settings window."""
-        if WINDOWS:
-            return [(_("Atajo y captura del teclado"), self.capture.available,
-                     _("Reinicia Emojify; si sigue fallando, otro programa bloquea los hooks de teclado."))]
-        from . import kde
-
-        reinstall = _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado.")
-        return [
-            (_("Pegado (teclado virtual)"), self.inserter.keyboard.available(), reinstall),
-            (_("Captura del teclado"), self.capture.available, reinstall),
-            (_("Portapapeles sin foco (data-control)"), bool(self.dc and self.dc.available),
-             _("Necesita Plasma 6 en Wayland.")),
-            (_("Script de KWin (atajo y posición)"), kde.kwin_script_loaded(),
-             _("Ejecuta:") + " emojify --setup"),
-        ]
+        rows = desk.diagnostics(self)
+        if not WINDOWS:
+            rows.insert(0, (_("Escritorio"), True, desk.name))
+        return rows
 
     def _check_keyboard(self) -> None:
         if not self.inserter.keyboard.available():
             desk.notify(_("Emojify no puede simular el teclado"),
-                       _("Los emojis se copiarán al portapapeles.") + " "
+                       _("Los emojis se copiarán al portapapeles: pégalos con Ctrl+V.") + " "
                        + _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado."))
 
     # -- picker flow ------------------------------------------------------------
@@ -246,23 +248,28 @@ class EmojifyApp(QObject):
         if self.picker.isVisible():
             self.picker.dismiss()
         else:
-            self.show_picker(window_class)
+            self.show_picker(window_class or desk.window_class())
 
     @property
     def capture_mode(self) -> bool:
         """The picker never takes the focus: Emojify reads the keyboard and the chat keeps it."""
         if WINDOWS:
             return True  # the only mode there
-        return self.cfg.insertion.capture_keyboard and self.capture.available and self.dc.available
+        return (self.cfg.insertion.capture_keyboard and desk.focus_free and self.capture.available
+                and desk.clipboard_without_focus(self.dc))
 
     def _hotkey(self) -> None:
-        """Windows: the shortcut while the keyboard is not captured."""
+        """Windows and X11: the shortcut while the keyboard is not captured."""
         if self.picker.isVisible():
             self.refocus_picker()
         else:
-            self.show_picker("")
+            self.show_picker(desk.window_class())
 
     def show_picker(self, window_class: str) -> None:
+        welcome = getattr(self, "_welcome", None)
+        self._for_welcome = welcome is not None and welcome.isVisible() and welcome.isActiveWindow()
+        if self._for_welcome:
+            welcome.shortcut_seen()  # the user is trying the shortcut in the welcome window
         self.target_class = window_class
         capture = self.capture_mode
         self.picker.capture_mode = capture
@@ -288,6 +295,13 @@ class EmojifyApp(QObject):
             self.picker.dismiss()
 
     def _insert(self, text: str, close: bool) -> None:
+        welcome = getattr(self, "_welcome", None)
+        if getattr(self, "_for_welcome", False) and welcome is not None and welcome.wants_insert():
+            welcome.receive(text)  # straight into the welcome's test field, no paste needed
+            self.picker.committed()
+            if close:
+                self.picker.hide()
+            return
         self.st.record(text, self.cfg.general.recents_max, extra=self.picker.mode != EMOJI)  # kaomoji / symbol
         QTimer.singleShot(0, lambda: state.save(self.st))
         if self.picker.capture_mode:
@@ -295,6 +309,8 @@ class EmojifyApp(QObject):
             if close:
                 self.picker.hide()
             return
+        if not desk.can_refocus and not self.picker.passive:
+            close = True  # only KWin can give the keyboard to the chat and back with the picker open
         if close:
             self.inserter.insert(text, self.target_class)  # sets the clipboard while we still have the focus
             self.picker.hide()
@@ -366,7 +382,11 @@ class EmojifyApp(QObject):
     def _insert_finished(self, ok: bool, message: str) -> None:
         self.picker.committed()
         if not ok and message:
-            desk.notify("Emojify", message)
+            # The same problem (e.g. "copied, paste it yourself" on GNOME) is told once every 10 minutes.
+            now = time.monotonic()
+            if self._told.get(message, -1e9) + 600 < now:
+                self._told[message] = now
+                desk.notify("Emojify", message)
 
     # -- settings / config --------------------------------------------------------
 
@@ -437,6 +457,9 @@ class EmojifyApp(QObject):
             changes = desk.set_shortcut(self.cfg.general.shortcut)
             if changes:
                 desk.notify(_("Atajo de Emojify: {key}").format(key=self.cfg.general.shortcut), "\n".join(changes))
+            elif desk.conflict:
+                desk.notify(_("Emojify: {key} está ocupado").format(key=self.cfg.general.shortcut.replace("Meta", "Super")),
+                            desk.shortcut_help(self.cfg.general.shortcut))
         if old["system"]["autostart"] != now["system"]["autostart"]:
             desk.set_autostart(self.cfg.system.autostart, exec_path())
         self._sync_tray()
@@ -451,6 +474,7 @@ class EmojifyApp(QObject):
             menu = QMenu()
             menu.addAction(QAction(_("Abrir selector"), menu, triggered=lambda: self.show_picker("")))
             menu.addAction(QAction(_("Ajustes…"), menu, triggered=self.show_settings))
+            menu.addAction(QAction(_("Bienvenida…"), menu, triggered=self.show_welcome))
             menu.addAction(QAction(_("Actualizar datos de emojis"), menu,
                                    triggered=lambda: self.run_update(force=False, quiet=False)))
             menu.addSeparator()
@@ -677,7 +701,6 @@ def run_daemon(show: str = "") -> int:
             print("emojify: ya hay una instancia en ejecución", file=sys.stderr)
             return 0
         app = EmojifyApp(qapp)
-        qapp.aboutToQuit.connect(app.capture.close)
     else:
         from PySide6.QtDBus import QDBusConnection
 
@@ -689,13 +712,19 @@ def run_daemon(show: str = "") -> int:
             print("emojify: ya hay una instancia en ejecución", file=sys.stderr)
             return 0
         app = EmojifyApp(qapp)
+        if app.dc is not None:
+            qapp.aboutToQuit.connect(app.dc.close)  # no clipboard thread may outlive the app
         dbus_obj = Bus(app)
         bus.registerObject(DBUS_PATH, DBUS_INTERFACE, dbus_obj, QDBusConnection.RegisterOption.ExportAllSlots)
+    qapp.aboutToQuit.connect(app.capture.close)
+    qapp.aboutToQuit.connect(desk.close)
     if app.first_run and show != "settings":
         QTimer.singleShot(600, app.show_welcome)  # first start: set the basics
     elif show == "welcome":
         QTimer.singleShot(500, lambda: desk.notify(_("Emojify está activo"), _("Pulsa {key} en cualquier app para elegir un emoji.")
                                                     .format(key=app.cfg.general.shortcut.replace("Meta", "Win"))))
+    elif show == "welcome-window":
+        QTimer.singleShot(0, app.show_welcome)
     elif show == "picker":
         QTimer.singleShot(0, lambda: app.show_picker(""))
     elif show == "settings":
