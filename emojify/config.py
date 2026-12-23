@@ -116,11 +116,10 @@ def _merge(section: Any, values: dict[str, Any]) -> None:
 
 
 def first_run(path: Path = paths.CONFIG_FILE) -> Config:
-    """Config for a new user: interface and search languages follow the system locale."""
+    """Config for a new user: search languages from the system locale; the interface stays on Automatic ("")."""
     from . import i18n
 
     cfg = Config()
-    cfg.general.ui_language = i18n.system_language()
     cfg.general.languages = i18n.default_search_languages()
     cfg.validate()
     save(cfg, path)

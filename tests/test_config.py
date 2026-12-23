@@ -76,3 +76,9 @@ def test_position_and_pin(tmp_path):
     assert state.load(tmp_path / "s.json").pinned_pos == {"DP-1": [10, 20], "HDMI-A-1": [5, 900]}
     (tmp_path / "old.json").write_text('{"pinned_pos": [1, 2]}')  # format of 0.2
     assert state.load(tmp_path / "old.json").pinned_pos == {}
+
+
+def test_first_run_leaves_the_interface_on_automatic(tmp_path):
+    cfg = config.first_run(tmp_path / "config.toml")
+    assert cfg.general.ui_language == ""
+    assert config.load(tmp_path / "config.toml").general.ui_language == ""
