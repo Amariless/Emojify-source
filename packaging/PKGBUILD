@@ -1,6 +1,6 @@
 # Maintainer: Amariless
 pkgname=emojify
-pkgver=1.2.1
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="Selector de emojis para KDE Plasma que inserta el emoji directamente en la ventana activa"
 arch=('any')
