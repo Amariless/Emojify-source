@@ -34,6 +34,13 @@
   configuring KWin; a crash at startup with the distro's Qt when a kaomoji font was missing.
 - If **Super+.** is already taken, Emojify says so (on GNOME, by what) and lets you pick another.
 - `install.sh` no longer fails on distros without a user systemd.
+- Fedora and other distros with the newer Noto Color Emoji (COLRv1): emojis showed up blank. Emojify
+  now ships its emoji font under its own name, so the system's copy can't take its place.
+- Pasting works with Dvorak, Bépo, Colemak and other layouts where Ctrl+V is not on the V key of a US
+  keyboard (X11 desktops and Plasma Wayland).
+- The welcome window no longer reports the shortcut as missing on first start while the desktop is
+  still registering it.
+- `emojify --input-access` speaks your language (English by default).
 
 ## 1.2.1
 

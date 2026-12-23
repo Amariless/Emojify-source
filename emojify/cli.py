@@ -116,13 +116,17 @@ def cmd_input_access() -> int:
     import subprocess
     import tempfile
 
-    print("Emojify necesita esta regla solo en Plasma y GNOME sobre Wayland, y solo si quieres que:\n"
-          "  - pegue el emoji con su propio teclado virtual (en GNOME también vale el permiso del portal), y\n"
-          "  - en Plasma, lea el teclado mientras el selector está abierto, para que el chat no pierda el foco.\n"
-          "La regla da al usuario de la sesión activa acceso a /dev/uinput y a teclados, ratones y touchpads\n"
-          "(lo mismo que el grupo «input»). Cualquier programa de tu sesión podría usar ese acceso.\n"
-          f"Se instalará en {INPUT_RULE_PATH} (para quitarla: borra ese archivo).")
-    if sys.stdin.isatty() and input("¿Instalarla? [s/N] ").strip().lower() not in ("s", "si", "sí", "y", "yes"):
+    from . import config, i18n
+    from .i18n import _
+
+    i18n.set_language(config.load().general.ui_language)
+    print(_("Emojify necesita esta regla solo en Plasma sobre Wayland, para pegar el emoji con su propio "
+            "teclado virtual y leer el teclado mientras el selector está abierto, así el chat no pierde el foco."))
+    print(_("La regla da al usuario de la sesión activa acceso a /dev/uinput y a teclados, ratones y touchpads "
+            "(lo mismo que el grupo «input»). Cualquier programa de tu sesión podría usar ese acceso."))
+    print(_("Se instalará en {path} (para quitarla, borra ese archivo).").format(path=INPUT_RULE_PATH))
+    # Yes in the six UI languages: y(es), s(í/im), j(a), o(ui); no, não, nein and non all start with n.
+    if sys.stdin.isatty() and input(_("¿Instalarla? [s/N] ")).strip().lower()[:1] not in tuple("ysjo"):
         return 1
     with tempfile.NamedTemporaryFile("w", suffix=".rules", delete=False) as tmp:
         tmp.write(INPUT_RULE)
@@ -131,11 +135,11 @@ def cmd_input_access() -> int:
               "udevadm trigger --subsystem-match=input --subsystem-match=misc && (udevadm settle || true)")
     runner = ["pkexec"] if shutil.which("pkexec") else ["sudo"] if shutil.which("sudo") else None
     if runner is None:
-        print("No hay pkexec ni sudo: copia la regla a mano como root.")
+        print(_("No hay pkexec ni sudo: copia la regla a mano como root."))
         return 1
     ok = subprocess.run([*runner, "sh", "-c", script, tmp.name]).returncode == 0
     os.unlink(tmp.name)
-    print("Listo: reinicia Emojify (emojify --quit y vuelve a abrirlo)." if ok else "No se instaló la regla.")
+    print(_("Listo: reinicia Emojify (emojify --quit y vuelve a abrirlo).") if ok else _("No se instaló la regla."))
     return 0 if ok else 1
 
 
