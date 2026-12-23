@@ -84,11 +84,59 @@ def cmd_worker(job: str) -> int:
             result = {"latest": appupdate.latest_version()}
         except Exception as exc:
             result = {"latest": "", "error": str(exc)}
+    elif job == "app-update":
+        from . import appupdate
+
+        try:
+            result = appupdate.update_now()
+        except Exception as exc:
+            result = {"error": str(exc)}
     else:
         code, message = update_data(force=job == "update-force")
         result = {"code": code, "message": message}
     print(json.dumps(result))
     return 0
+
+
+INPUT_RULE = """# Emojify: the user of the active local session ("uaccess") may create the virtual keyboard that
+# pastes the emoji (uinput) and read keyboards, mice and touchpads while the picker is open.
+# Same access as the "input" group, without having to log out and back in.
+# 70-: after 60-input-id.rules sets ID_INPUT_*, before 73-seat-late.rules applies uaccess.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"
+"""
+INPUT_RULE_PATH = "/etc/udev/rules.d/70-emojify-input.rules"
+
+
+def cmd_input_access() -> int:
+    """Installs the udev rule (packages and AppImage; install.sh does it itself)."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    print("Emojify necesita esta regla solo en Plasma y GNOME sobre Wayland, y solo si quieres que:\n"
+          "  - pegue el emoji con su propio teclado virtual (en GNOME también vale el permiso del portal), y\n"
+          "  - en Plasma, lea el teclado mientras el selector está abierto, para que el chat no pierda el foco.\n"
+          "La regla da al usuario de la sesión activa acceso a /dev/uinput y a teclados, ratones y touchpads\n"
+          "(lo mismo que el grupo «input»). Cualquier programa de tu sesión podría usar ese acceso.\n"
+          f"Se instalará en {INPUT_RULE_PATH} (para quitarla: borra ese archivo).")
+    if sys.stdin.isatty() and input("¿Instalarla? [s/N] ").strip().lower() not in ("s", "si", "sí", "y", "yes"):
+        return 1
+    with tempfile.NamedTemporaryFile("w", suffix=".rules", delete=False) as tmp:
+        tmp.write(INPUT_RULE)
+    script = (f'install -Dm644 "$0" {INPUT_RULE_PATH} && echo uinput > /etc/modules-load.d/emojify-uinput.conf && '
+              "(modprobe uinput || true) && udevadm control --reload && "
+              "udevadm trigger --subsystem-match=input --subsystem-match=misc && (udevadm settle || true)")
+    runner = ["pkexec"] if shutil.which("pkexec") else ["sudo"] if shutil.which("sudo") else None
+    if runner is None:
+        print("No hay pkexec ni sudo: copia la regla a mano como root.")
+        return 1
+    ok = subprocess.run([*runner, "sh", "-c", script, tmp.name]).returncode == 0
+    os.unlink(tmp.name)
+    print("Listo: reinicia Emojify (emojify --quit y vuelve a abrirlo)." if ok else "No se instaló la regla.")
+    return 0 if ok else 1
 
 
 def cmd_setup() -> int:
@@ -172,7 +220,10 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--quit", action="store_true", help="cerrar la instancia en ejecución")
     group.add_argument("--setup", action="store_true", help="configurar la integración con el escritorio (atajo, inicio)")
     group.add_argument("--unsetup", action="store_true", help="quitar la integración con el escritorio")
-    group.add_argument("--worker", choices=["update", "update-force", "app-version"], help=argparse.SUPPRESS)
+    group.add_argument("--input-access", action="store_true",
+                       help="dar a tu sesión acceso al teclado (regla udev; solo Plasma/GNOME en Wayland)")
+    group.add_argument("--worker", choices=["update", "update-force", "app-version", "app-update"],
+                       help=argparse.SUPPRESS)
     parser.add_argument("--force", action="store_true", help="con --update: descargar aunque no haya versión nueva")
     parser.add_argument("--version", action="version", version=f"emojify {__version__}")
     args = parser.parse_args(argv)
@@ -188,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_setup()
     if args.unsetup:
         return cmd_unsetup()
+    if args.input_access:
+        return cmd_input_access()
     if args.quit:
         return 0 if call_daemon("Quit") else 1
     if args.welcome:

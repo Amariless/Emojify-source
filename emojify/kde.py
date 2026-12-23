@@ -270,6 +270,15 @@ class KdeDesktop(Desktop):
             from .x11 import XTestKeyboard
 
             return XTestKeyboard()
+        from .insert import Keyboard
+
+        if Keyboard().available():
+            return None  # uinput (udev rule) or ydotoold: the Inserter makes its own, as before
+        from .portal import PortalKeyboard, portal_has_remote_desktop
+
+        if portal_has_remote_desktop():  # Plasma's RemoteDesktop portal: asks once (packages, AppImage)
+            self.portal = PortalKeyboard()
+            return self.portal
         return None
 
     def clipboard_without_focus(self, dc) -> bool:
@@ -279,10 +288,16 @@ class KdeDesktop(Desktop):
         return True
 
     def start_helpers(self) -> None:
+        portal = getattr(self, "portal", None)
+        if portal is not None:
+            portal.ensure(interactive=False)  # a remembered permission: no dialog
+            return
         start_ydotool_service()
 
     def diagnostics(self, app) -> list[tuple[str, bool, str]]:
-        reinstall = _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado.")
+        from .desktop import input_access_hint
+
+        reinstall = input_access_hint()
         rows = [(_("Pegado (teclado virtual)"), app.inserter.keyboard.available(), reinstall),
                 (_("Captura del teclado"), app.capture.available, reinstall)]
         if session_type() == "wayland":

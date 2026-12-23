@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Instalación de usuario de Emojify. Uso: ./install.sh
 # Funciona en cualquier distro x86_64 (Plasma, GNOME, Cinnamon, XFCE, MATE, LXQt, Sway, Hyprland...).
-# No instala paquetes: la release trae Python, Qt y la fuente de emojis. Solo pide sudo en Plasma y GNOME
-# sobre Wayland, si tu sesión todavía no puede usar el teclado virtual (regla udev).
+# No instala paquetes: la release trae Python, Qt y la fuente de emojis. Solo pide sudo en Plasma Wayland,
+# si tu sesión todavía no puede leer el teclado (regla udev).
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,15 +28,16 @@ if [[ $kde == 1 ]] && command -v kwin_wayland >/dev/null; then
 fi
 say "Escritorio: ${desk:-desconocido} ($session)"
 
-# 1. Acceso al teclado. En X11 no hace falta nada (el servidor X da el atajo, la captura y el pegado),
-#    ni en Sway/Hyprland (protocolo de teclado virtual). En Plasma Wayland sirve para leer el teclado sin
-#    quitarle el foco al chat y para pegar; en GNOME Wayland, para pegar (sin ella, Emojify copia y avisa).
-#    Con el grupo «input» ya lo hay; si no, una regla udev.
+# 1. Acceso al teclado. Solo hace falta en Plasma Wayland: sirve para leer lo que escribes en la búsqueda
+#    sin quitarle el foco al chat. En X11 lo da el servidor X; en GNOME Wayland se pega con el portal de
+#    escritorio remoto (el sistema pregunta una vez); en Sway, Hyprland, niri, river, labwc y Wayfire, con
+#    el protocolo de teclado virtual. Con el grupo «input» ya lo hay; si no, una regla udev.
 needs_rule=0
-if [[ "$session" == wayland ]] && [[ -z "${SWAYSOCK:-}" && -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+if [[ "$session" == wayland && $kde == 1 ]]; then
     needs_rule=1
 fi
 in_input_group() { id -nG | tr ' ' '\n' | grep -qx input; }
+[[ -n "${EMOJIFY_UPDATING:-}" ]] && needs_rule=0  # update from the app: no password prompt
 if [[ $needs_rule == 1 ]] && ! { [[ -w /dev/uinput ]] && in_input_group; } && ! cmp -s "$SRC/packaging/70-emojify-input.rules" "$RULE"; then
     say "Dando a tu sesión acceso al teclado (regla udev con «uaccess»; pide tu contraseña una vez)"
     if sudo install -Dm644 "$SRC/packaging/70-emojify-input.rules" "$RULE"; then
@@ -54,8 +55,10 @@ fi
 # 2. Programa: el código para el Python del sistema (cada versión compatible) y la versión autónoma.
 #    El lanzador elige al arrancar: el sistema si tiene PySide6, si no la autónoma.
 say "Copiando la app a $APP"
-systemctl --user stop emojify.service 2>/dev/null || true
-"$BIN" --quit 2>/dev/null || true
+if [[ -z "${EMOJIFY_UPDATING:-}" ]]; then  # the app restarts itself after an update
+    systemctl --user stop emojify.service 2>/dev/null || true
+    "$BIN" --quit 2>/dev/null || true
+fi
 rm -rf "$APP/app" "$APP/bundle" "$APP/venv"
 mkdir -p "$APP/app"
 if [[ -d "$SRC/emojify" ]]; then  # checkout del código
@@ -73,7 +76,12 @@ fi
 mkdir -p "$(dirname "$BIN")"
 sed "s|@ROOT@|$APP|g" "$SRC/packaging/emojify-launcher.sh" > "$BIN"
 chmod +x "$BIN"
-"$BIN" --version >/dev/null 2>&1 || die "Emojify no arranca: ni Python con PySide6 ni la versión autónoma funcionan."
+if ! "$BIN" --version >/dev/null 2>&1; then
+    if ldd --version 2>&1 | grep -qi musl; then
+        die "Emojify no arranca: la versión autónoma necesita glibc. En Alpine y otras distros con musl, instala PySide6 del sistema (apk add py3-pyside6) y vuelve a ejecutar ./install.sh."
+    fi
+    die "Emojify no arranca: ni Python con PySide6 ni la versión autónoma funcionan."
+fi
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "~/.local/bin no está en tu PATH; usa $BIN o añádelo.";; esac
 
 subst() { sed "s|@EXEC@|$BIN|g" "$1"; }
@@ -104,7 +112,9 @@ say "Configurando el escritorio"
 if ! "$BIN" --setup; then
     [[ $kde == 1 ]] && warn "El script de KWin no se cargó; revisa Ajustes del sistema → Gestión de ventanas → Scripts de KWin"
 fi
-if systemctl --user is-enabled emojify.service >/dev/null 2>&1; then
+if [[ -n "${EMOJIFY_UPDATING:-}" ]]; then
+    :  # the running Emojify restarts itself
+elif systemctl --user is-enabled emojify.service >/dev/null 2>&1; then
     systemctl --user restart emojify.service
 elif [[ $kde == 1 ]]; then
     systemctl --user enable emojify.service

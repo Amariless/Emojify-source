@@ -39,9 +39,9 @@ jobs:
       - name: Dependencies
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 dbus \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-util1
-          python -m pip install pyinstaller PySide6-Essentials pytest
+          sudo apt-get install -yq libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 dbus \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-util1 patchelf
+          python -m pip install uv PySide6-Essentials pytest
       - name: Noto Color Emoji (OFL), installed next to the app
         run: |
           mkdir -p fonts
@@ -51,44 +51,12 @@ jobs:
         run: python -m pytest -q
         env:
           QT_QPA_PLATFORM: offscreen
-      - name: PyInstaller
-        run: >
-          pyinstaller --noconfirm --clean --name emojify --paths . --strip
-          --distpath build/bundle --workpath build/pyinstaller
-          --add-data "emojify/resources:emojify/resources"
-          --add-data "emojify/locales:emojify/locales"
-          --add-data "emojify/kwin:emojify/kwin"
-          --hidden-import emojify.app --hidden-import emojify.cli --hidden-import emojify.kde
-          --hidden-import emojify.keygrab --hidden-import emojify.wlclip --hidden-import emojify.insert
-          --hidden-import emojify.inputdev --hidden-import emojify.ui.settings
-          --hidden-import PySide6.QtDBus --hidden-import PySide6.QtSvg
-          --exclude-module emojify.winhook --exclude-module emojify.win --exclude-module emojify.ipc
-          --exclude-module tkinter
-          --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.QtQuickWidgets
-          --exclude-module PySide6.QtOpenGL --exclude-module PySide6.QtPdf --exclude-module PySide6.QtWebEngineCore
-          packaging/launch.py
-      - name: Leave out the libraries every desktop system has
-        # Older copies can't read the system's newer font and keyboard configuration. The small xcb utility
-        # libraries stay: Qt's X11 plugin needs them and GTK desktops (Mint, Ubuntu...) often lack libxcb-cursor0.
-        run: |
-          cd build/bundle/emojify/_internal
-          for f in lib*.so*; do
-            case $f in
-              libpython*|libssl*|libcrypto*|libffi*|liblzma*|libbz2*|libuuid*|libQt6*|libicu*|libpyside*|libshiboken*) ;;
-              libxcb-cursor*|libxcb-icccm*|libxcb-image*|libxcb-keysyms*|libxcb-render-util*|libxcb-util*) ;;
-              *) rm "$f" ;;
-            esac
-          done
-          find . -path '*plugins*' \( -name 'libqgtk3.so' -o -path '*egldeviceintegrations*' -o -name 'libqeglfs.so' \
-            -o -name 'libqlinuxfb.so' -o -name 'libqvnc.so' -o -name 'libqvkkhrdisplay.so' -o -name 'libqminimal*.so' \
-            -o -path '*generic*' \) -delete
+      - name: Self-contained build (Python + Qt, glibc 2.28 floor)
+        run: bash tools/build_bundle.sh
       - name: Bundle contents
         run: |
           du -sh build/bundle/emojify
           find build/bundle/emojify -path '*plugins*' -name '*.so' | sed 's|.*/plugins/||' | sort
-          find build/bundle/emojify -path '*plugins/platforms/libqwayland*' | grep -q . || { echo "no Wayland plugin"; exit 1; }
-          objdump -T build/bundle/emojify/emojify build/bundle/emojify/_internal/*.so* 2>/dev/null \
-            | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
       - name: Smoke test (no session, offscreen)
         run: |
           build/bundle/emojify/emojify --version
@@ -98,13 +66,18 @@ jobs:
           grep -q " ready " smoke.log
       - name: Release tarball
         run: BUNDLE=build/bundle/emojify FONT=fonts/NotoColorEmoji.ttf bash tools/build_release.sh
+      - name: AppImage, deb and rpm (release tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          sudo apt-get install -yq rpm zsync file
+          FONT=fonts/NotoColorEmoji.ttf bash tools/build_packages.sh
       - name: Attach to the draft release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes "CI build" 2>/dev/null || true
-          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256 --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.AppImage dist/*.zsync dist/*.deb dist/*.rpm dist/*.sha256 --clobber
       - uses: actions/upload-artifact@v4
         continue-on-error: true  # the private repo has 500 MB for artifacts: a full quota mustn't fail the build
         with:

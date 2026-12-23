@@ -36,6 +36,8 @@ def exec_path() -> str:
     if WINDOWS:
         pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
         return f'"{pythonw if os.path.exists(pythonw) else sys.executable}" -m emojify'
+    if os.environ.get("APPIMAGE"):
+        return os.environ["APPIMAGE"]  # the file the user runs (and that updates replace)
     launcher = shutil.which("emojify") or os.path.expanduser("~/.local/bin/emojify")
     if os.access(launcher, os.X_OK):
         return launcher  # picks the system's Python or the self-contained build at each start
@@ -223,6 +225,8 @@ class EmojifyApp(QObject):
             for summary, body in notes:
                 desk.notify(summary, body)
 
+        if desktop.integrate_appimage():
+            log("AppImage: menu entry and D-Bus activation updated")
         desk.setup(first_run, self.cfg, exec_path(), done)
         if WINDOWS:
             if not self.capture.available:
@@ -247,7 +251,7 @@ class EmojifyApp(QObject):
         if not kb.available():
             desk.notify(_("Emojify no puede simular el teclado"),
                        _("Los emojis se copiarán al portapapeles: pégalos con Ctrl+V.") + " "
-                       + _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado."))
+                       + desktop.input_access_hint())
 
     # -- picker flow ------------------------------------------------------------
 
@@ -573,6 +577,37 @@ class EmojifyApp(QObject):
         proc.errorOccurred.connect(lambda e: finish() if e == QProcess.ProcessError.FailedToStart else None)
         QTimer.singleShot(300_000, proc, proc.kill)  # a stuck download must not block the next ones
         proc.start(sys.executable, args)
+
+    def update_app(self, done) -> None:
+        """Downloads and installs the newest release (in a worker process), then restarts.
+        done(ok, message) on the UI thread."""
+        def got(result: dict | None, error: str) -> None:
+            result = result or {"error": error or "?"}
+            if result.get("error"):
+                log("app update failed:", result["error"])
+                done(False, _("No se pudo actualizar: {error}").format(error=result["error"]))
+            elif result.get("result") == "opened":
+                done(True, _("Termina la instalación en la ventana que se abrió."))
+            elif result.get("result") == "current":
+                done(True, _("Tienes la versión más reciente."))
+            else:
+                done(True, _("Actualizado a {version}. Reiniciando…").format(version=result.get("version", "")))
+                QTimer.singleShot(800, self.restart)
+
+        self._network_job("app-update", got)
+
+    def restart(self) -> None:
+        """Starts a fresh copy (the new version) once this one has released the D-Bus name, then quits."""
+        if os.environ.get("INVOCATION_ID") and shutil.which("systemctl"):
+            # Run by emojify.service: a helper left in its cgroup would die with us, so systemd restarts it.
+            QProcess.startDetached("systemctl", ["--user", "restart", "emojify.service"])
+            return
+        import shlex
+
+        path = exec_path()  # a file, or "python3 -m emojify" from a checkout
+        cmd = shlex.quote(path) if os.path.exists(path) else path
+        QProcess.startDetached("/bin/sh", ["-c", f"sleep 1; exec {cmd} --daemon"])
+        QApplication.quit()
 
     @Slot(str, bool, object)
     def _app_update_finished(self, latest: str, notify: bool, done) -> None:

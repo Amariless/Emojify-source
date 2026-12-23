@@ -1,9 +1,7 @@
 [Unit]
-Description=Emojify - selector de emojis
-Documentation=file:///usr/share/doc/emojify/README.md
+Description=Emojify emoji picker
 PartOf=graphical-session.target
 After=graphical-session.target plasma-kwin_wayland.service
-Wants=ydotool.service
 
 [Service]
 Type=dbus

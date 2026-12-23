@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.amariless.Emojify</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Emojify</name>
+  <summary>Emoji, kaomoji and symbol picker that types into the active window</summary>
+  <summary xml:lang="es">Selector de emojis, kaomoji y símbolos que escribe en la ventana activa</summary>
+  <description>
+    <p>Press Super+. in any app, find an emoji, kaomoji or symbol in your language and it is typed where
+    you were writing. Works offline.</p>
+    <p xml:lang="es">Pulsa Super+. en cualquier app, busca un emoji, kaomoji o símbolo en tu idioma y se escribe
+    donde estabas. Funciona sin conexión.</p>
+  </description>
+  <launchable type="desktop-id">emojify.desktop</launchable>
+  <url type="homepage">https://github.com/Amariless/Emojify</url>
+  <url type="bugtracker">https://github.com/Amariless/Emojify/issues</url>
+  <categories><category>Utility</category></categories>
+  <keywords><keyword>emoji</keyword><keyword>kaomoji</keyword><keyword>picker</keyword></keywords>
+  <provides><binary>emojify</binary></provides>
+  <content_rating type="oars-1.1"/>
+</component>

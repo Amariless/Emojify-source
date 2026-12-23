@@ -163,6 +163,7 @@ def test_inserter_copies_and_says_so_without_a_keyboard():
     ins.insert("🎉", "", focused=True)
     assert results and results[0][0] is False and "Ctrl+V" in results[0][1]
     assert QGuiApplication.clipboard().text() == "🎉"
+    QGuiApplication.clipboard().clear()  # offscreen Qt crashes at exit with clipboard data owned
 
 
 def test_inserter_uses_the_desktop_keyboard_and_keeps_emoji_when_it_cant_restore():

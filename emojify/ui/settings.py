@@ -592,11 +592,15 @@ class SettingsWindow(CardMixin, QWidget):
         version.hide()  # shown once there is something to say
         check = QPushButton(icons.icon("refresh", self.colors.text), " " + _("Buscar actualizaciones"))
         welcome = QPushButton(_("Ver la bienvenida"))
+        update = QPushButton(_("Actualizar ahora"))
+        update.setObjectName("primary")
+        update.setVisible(False)
         welcome.clicked.connect(self.app.show_welcome)
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(check)
         row.addWidget(welcome)
+        row.addWidget(update)
         row.addStretch(1)
         box.addSpacing(6)
         box.addLayout(row)
@@ -606,17 +610,31 @@ class SettingsWindow(CardMixin, QWidget):
         def show(latest: str, newer: bool) -> None:
             from ..appupdate import RELEASES_PAGE
 
+            from ..appupdate import can_update
+
             check.setEnabled(True)
             if newer:
                 version.show()
                 version.setText(_("Hay una versión nueva: {version}").format(version=latest)
-                                + f' — <a href="{RELEASES_PAGE}">' + _("Descargar") + "</a>")
+                                + f' — <a href="{RELEASES_PAGE}">' + _("Notas") + "</a>")
+                update.setVisible(can_update())
             elif latest:
                 version.show()
                 version.setText(_("Tienes la versión más reciente."))
             else:
                 version.show()
                 version.setText(_("No se pudo comprobar (¿sin conexión?)."))
+
+        def updated(ok: bool, message: str) -> None:
+            update.setEnabled(True)
+            version.setText(message)
+
+        def do_update() -> None:
+            update.setEnabled(False)
+            version.setText(_("Descargando e instalando…"))
+            self.app.update_app(updated)
+
+        update.clicked.connect(do_update)
 
         def run() -> None:
             check.setEnabled(False)

@@ -1,20 +1,41 @@
 [Desktop Entry]
 Type=Application
 Name=Emojify
-GenericName=Selector de emojis
-Comment=Busca un emoji y lo inserta en la ventana activa
+GenericName=Emoji Picker
+GenericName[es]=Selector de emojis
+GenericName[pt]=Seletor de emojis
+GenericName[fr]=Sélecteur d’emojis
+GenericName[de]=Emoji-Auswahl
+GenericName[it]=Selettore di emoji
+Comment=Find an emoji and type it into the window you are using
+Comment[es]=Busca un emoji y lo escribe en la ventana que estás usando
+Comment[pt]=Encontre um emoji e escreva-o na janela que você está usando
+Comment[fr]=Trouvez un emoji et écrivez-le dans la fenêtre que vous utilisez
+Comment[de]=Finde ein Emoji und schreib es in das Fenster, das du gerade benutzt
+Comment[it]=Trova un emoji e scrivilo nella finestra che stai usando
 Exec=@EXEC@
 Icon=emojify-app
 Terminal=false
 Categories=Utility;
-Keywords=emoji;emoticon;smiley;selector;picker;
+Keywords=emoji;emoticon;smiley;kaomoji;symbol;picker;
+Keywords[es]=emoji;emoticono;carita;kaomoji;símbolo;selector;
 StartupNotify=false
 Actions=settings;update;
 
 [Desktop Action settings]
-Name=Ajustes
+Name=Settings
+Name[es]=Ajustes
+Name[pt]=Configurações
+Name[fr]=Paramètres
+Name[de]=Einstellungen
+Name[it]=Impostazioni
 Exec=@EXEC@ --settings
 
 [Desktop Action update]
-Name=Actualizar datos de emojis
+Name=Update emoji data
+Name[es]=Actualizar datos de emojis
+Name[pt]=Atualizar dados de emojis
+Name[fr]=Mettre à jour les données d’emojis
+Name[de]=Emoji-Daten aktualisieren
+Name[it]=Aggiorna i dati degli emoji
 Exec=@EXEC@ --update

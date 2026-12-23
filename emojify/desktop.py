@@ -252,6 +252,52 @@ class Desktop:
         pass
 
 
+def input_access_hint() -> str:
+    """How to give the session keyboard access (the udev rule) for this kind of install."""
+    from .appupdate import install_kind
+    from .i18n import _
+
+    if install_kind() in ("appimage", "deb", "rpm"):
+        return _("Ejecuta «emojify --input-access» en una terminal: explica qué acceso da y lo instala.")
+    return _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado.")
+
+
+def integrate_appimage() -> bool:
+    """Run from an AppImage: menu entry, icon and D-Bus activation pointing at the AppImage file, written
+    from the AppImage's own copies. Rewritten when the file moves. True if something changed."""
+    image, appdir = os.environ.get("APPIMAGE"), os.environ.get("APPDIR")
+    if WINDOWS or not image or not appdir:
+        return False
+    data = paths._xdg("XDG_DATA_HOME", ".local/share")
+    quoted = '"' + image.replace('"', '\\"') + '"' if " " in image else image
+    changed = False
+
+    def put(dest, content: bytes) -> None:
+        nonlocal changed
+        try:
+            if dest.exists() and dest.read_bytes() == content:
+                return
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
+            changed = True
+        except OSError:
+            pass
+
+    from pathlib import Path
+
+    src = Path(appdir)
+    try:
+        entry = (src / "emojify.desktop").read_text(encoding="utf-8")
+        entry = entry.replace("Exec=emojify", f"Exec={quoted}")
+        put(data / "applications" / "emojify.desktop", entry.encode())
+        put(data / "icons" / "hicolor" / "256x256" / "apps" / "emojify-app.png", (src / "emojify-app.png").read_bytes())
+    except OSError:
+        pass
+    put(data / "dbus-1" / "services" / "org.emojify.Emojify.service",
+        f"[D-BUS Service]\nName=org.emojify.Emojify\nExec={quoted} --daemon\n".encode())
+    return changed
+
+
 def null_capture():
     """Stand-in where the picker can't stay open without the focus (it reads the keys itself)."""
     from PySide6.QtCore import QObject, Signal
