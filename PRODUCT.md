@@ -6,13 +6,14 @@
 
 desktop
 
-<!-- Native desktop app (PySide6/Qt Widgets) for KDE Plasma 6 on Linux and for Windows 10/11. Impeccable has
+<!-- Native desktop app (PySide6/Qt Widgets) for Linux (Plasma first, plus X11 desktops, GNOME, Sway,
+Hyprland) and for Windows 10/11. Impeccable has
 no "desktop" platform value: there are no web routes to scan and no iOS/Android rules apply. Audit from source
 and from offscreen renders of the Qt windows. -->
 
 ## Users
 
-People on Linux (KDE Plasma) and on Windows, in equal measure, who write a lot in chats, mail and the
+People on Linux (Plasma, Cinnamon/Mint, XFCE, GNOME, tiling Wayland) and on Windows, in equal measure, who write a lot in chats, mail and the
 browser and want to drop in an emoji, kaomoji, symbol or a saved text without leaving what they are
 typing. They open it dozens of times a day with a global shortcut (Meta+. / Win+.), pick, and go back to
 their text in a second or two.

@@ -1,5 +1,20 @@
 # Cambios
 
+## Sin publicar
+
+- **Fuera de KDE:** Emojify funciona en Cinnamon (Linux Mint), XFCE, MATE, LXQt y GNOME en X11 sin permisos
+  especiales: el atajo, la captura del teclado y el pegado van por el servidor X. En Sway y Hyprland registra
+  su atajo y escribe con el teclado virtual de Wayland; en GNOME Wayland crea un atajo personalizado y, donde
+  no puede pegar solo, copia el emoji y lo dice.
+- Si **Super+. ya está ocupado**, Emojify lo detecta, avisa (en GNOME, dice qué lo usa) y deja elegir otro.
+- **Bienvenida nueva:** prueba el atajo de verdad dentro de la ventana, elige tono de piel, tema, tamaño, si
+  se cierra al elegir y el inicio con la sesión; dice qué escritorio detectó. Se puede volver a abrir desde
+  Ajustes → Acerca de, la bandeja o `emojify --welcome`.
+- Arreglado: un hilo despertaba dos veces por segundo aunque no se usara Emojify; un error al cerrar mientras
+  se leía el portapapeles; la interfaz se congelaba hasta 3 s al arrancar en Plasma mientras configuraba KWin;
+  y un cierre inesperado al arrancar con Qt de la distro cuando falta la fuente de algún kaomoji.
+- `install.sh` ya no falla en distros sin systemd de usuario.
+
 ## 1.2.1
 
 - **Bienvenida:** la primera vez que se abre Emojify, una ventanita deja elegir idioma, tema, tono de piel,
