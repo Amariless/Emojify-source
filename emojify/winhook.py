@@ -356,6 +356,7 @@ class WinInserter(QObject):
     finished = Signal(bool, str)
     batch_done = Signal()
     need_target_focus = Signal()
+    keyboard = None  # SendInput types directly: no virtual keyboard to look for
 
     def __init__(self, cfg) -> None:
         super().__init__()

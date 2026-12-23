@@ -178,6 +178,14 @@ def main() -> int:
             ok = False
         else:
             print("OK: 6 emojis typed, no Enter reached the chat while the picker was open")
+        for window in ("--welcome", "--settings"):
+            subprocess.run(CMD + [window], env=env, timeout=20)
+            time.sleep(2)
+            screenshot(f"4{window}")
+            if daemon.poll() is not None or "Traceback" in daemon_log():
+                print("FAIL: error after opening", window)
+                ok = False
+                break
     finally:
         subprocess.run(CMD + ["--quit"], env=env, timeout=20)
         time.sleep(1)
