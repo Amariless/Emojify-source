@@ -466,6 +466,7 @@ class X11Capture(KeyCapture):
         self._wanted = False
         self._grabbed = True
         self._down.clear()
+        self._hot_down = False  # the shortcut's own release now goes to the grab, not to _read_x's hotkey branch
         self._meta_alone = False
         try:
             self._xkb.reset()  # layout and lock keys as they are now

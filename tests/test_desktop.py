@@ -1,6 +1,8 @@
 """Desktop detection and the parts of the desktop backends that don't need a real desktop."""
 
+import itertools
 import json
+import struct
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -199,3 +201,58 @@ def test_paste_finds_v_in_the_users_layout(monkeypatch, layouts, variants, group
     conf = {"LayoutList": layouts, "VariantList": variants, "Model": "pc105", "Options": ""}
     monkeypatch.setattr(keygrab, "_kconfig", lambda _file, _group, key: conf.get(key, ""))
     assert keygrab.Xkb().keycode_for(0x76, group) == code
+
+
+class _FakeX:
+    def __init__(self):
+        self.queue = []
+
+    def events(self):
+        out, self.queue = self.queue, []
+        return out
+
+    def grab_keyboard(self):
+        return True
+
+    def ungrab_keyboard(self):
+        pass
+
+    def sync(self):
+        pass
+
+
+class _FakeXkb:
+    def reset(self, *_a, **_k):
+        pass
+
+
+_STAMPS = itertools.count(1000)
+
+
+def _x_key(kind, code, state):
+    ev = bytearray(32)
+    ev[0], ev[1] = kind, code
+    struct.pack_into("<I", ev, 4, next(_STAMPS))
+    struct.pack_into("<H", ev, 28, state)
+    return bytes(ev)
+
+
+def test_x11_shortcut_opens_again_after_its_release_went_to_the_grab(monkeypatch):
+    """Super+. opens the picker, which grabs the keyboard before the finger leaves the key: the release
+    goes to the grab. The next Super+. after closing must still open it (1.3.0 ignored every other one)."""
+    monkeypatch.delenv("DISPLAY", raising=False)
+    cap = x11.X11Capture(lambda: None)
+    cap.conn, cap._xkb, cap.available = _FakeX(), _FakeXkb(), True
+    cap._hot_codes, cap._hot_mods = [60], x11.MOD4
+    opened = []
+    cap.hotkey.connect(lambda: opened.append(1))
+    try:
+        cap.conn.queue = [_x_key(x11.KEY_PRESS, 60, x11.MOD4)]
+        cap._read_x()
+        cap.start()  # the picker shows and grabs; the release of "." is read by the grab
+        cap.stop()  # Escape
+        cap.conn.queue = [_x_key(x11.KEY_PRESS, 60, x11.MOD4)]
+        cap._read_x()
+        assert len(opened) == 2
+    finally:
+        cap.conn = None

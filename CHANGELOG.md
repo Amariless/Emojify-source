@@ -41,6 +41,7 @@
 - The welcome window no longer reports the shortcut as missing on first start while the desktop is
   still registering it.
 - `emojify --input-access` speaks your language (English by default).
+- X11 desktops: after closing the picker, the next Super+. was sometimes ignored and had to be pressed twice.
 
 ## 1.2.1
 
