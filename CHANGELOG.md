@@ -42,6 +42,10 @@
   still registering it.
 - `emojify --input-access` speaks your language (English by default).
 - X11 desktops: after closing the picker, the next Super+. was sometimes ignored and had to be pressed twice.
+- Emojis outside the grid (the skin tone menu in Settings, buttons, notices) also use Emojify's own font,
+  so they no longer come out blank on Fedora.
+- Settings and the welcome window are opaque unless KWin blurs what is behind them: on GNOME, Cinnamon and
+  XFCE the window behind showed through the text.
 
 ## 1.2.1
 

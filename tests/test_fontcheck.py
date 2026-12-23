@@ -59,3 +59,34 @@ def test_the_bundled_font_wins_over_the_systems(monkeypatch):
         assert fontcheck.emoji_family() == "Emojify Color Emoji"
     finally:
         fontcheck.emoji_family.cache_clear()
+
+
+def _families_drawing(text: str, font: QFont) -> set[str]:
+    from PySide6.QtGui import QTextLayout
+
+    layout = QTextLayout(text, font)
+    layout.beginLayout()
+    layout.createLine()
+    layout.endLayout()
+    return {run.rawFont().familyName() for run in layout.glyphRuns()}
+
+
+@needs_font
+def test_text_outside_the_grid_draws_emojis_with_the_bundled_font(tmp_path):
+    """Settings' skin tone combo ("✋  No tone") uses the UI font. Its emoji must come from the bundled
+    font, not from the system's emoji font (blank COLRv1 on Fedora 45), while text symbols stay text."""
+    _app()
+    sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
+    import rename_font
+
+    out = tmp_path / "EmojifyColorEmoji.ttf"
+    rename_font.rename(str(NOTO), str(out))
+    QFontDatabase.addApplicationFont(str(out))
+    if not fontcheck.use_for_all_text("Emojify Color Emoji"):
+        pytest.skip("Qt older than 6.9")
+    try:
+        ui = QGuiApplication.font()
+        assert "Emojify Color Emoji" in _families_drawing("✋🏽  Medium", ui)
+        assert "Emojify Color Emoji" not in _families_drawing("Medium", ui)
+    finally:
+        QFontDatabase.removeApplicationEmojiFontFamily("Emojify Color Emoji")

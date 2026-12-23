@@ -23,7 +23,7 @@ desk = desktop.current()
 from ..i18n import _
 from ..emojidata import TONE_SWATCHES
 from . import icons, theme
-from .effects import fade_in
+from .effects import fade_in, see_through
 from .fontcheck import emoji_family
 from .chrome import SHADOW, CardDialog, CardMixin, ResizeGrip, Switch, TitleBar, keycap, lift, stylesheet
 from .picker import TONE_NAMES
@@ -69,7 +69,7 @@ class SettingsWindow(CardMixin, QWidget):
     def __init__(self, app: "EmojifyApp") -> None:
         super().__init__(None)
         self.app = app
-        self.colors = theme.colors(app.cfg.window.theme, app.cfg.window.blur)
+        self.colors = theme.colors(app.cfg.window.theme, see_through(app.cfg.window.blur))
         self._init_card()
         self.setWindowTitle(_("Ajustes de Emojify"))
         self.setWindowIcon(app.icon)
@@ -130,7 +130,7 @@ class SettingsWindow(CardMixin, QWidget):
             self.app.cfg.general.shortcut = self.draft.general.shortcut = current
             self.app._applied["general"]["shortcut"] = self.draft.general.shortcut
             self.app.save_config()
-        self.colors = theme.colors(self.app.cfg.window.theme, self.app.cfg.window.blur)
+        self.colors = theme.colors(self.app.cfg.window.theme, see_through(self.app.cfg.window.blur))
         self.setStyleSheet(stylesheet(self.colors))
         row = max(self.nav.currentRow(), 0)
         while self.stack.count():
@@ -166,7 +166,7 @@ class SettingsWindow(CardMixin, QWidget):
         cfg.general, cfg.insertion, cfg.window, cfg.system = copy.deepcopy(
             (self.draft.general, self.draft.insertion, self.draft.window, self.draft.system))
         self.app.save_config()
-        self.colors = theme.colors(cfg.window.theme, cfg.window.blur)
+        self.colors = theme.colors(cfg.window.theme, see_through(cfg.window.blur))
         self.setStyleSheet(stylesheet(self.colors))
         self._changed()
 
@@ -698,7 +698,7 @@ class SettingsWindow(CardMixin, QWidget):
         family = emoji_family()
         if "twemoji" in family.lower():
             return link("https://github.com/mozilla/twemoji-colr", "Twemoji") + " (Twitter/X, CC-BY 4.0)"
-        if family == "Noto Color Emoji":
+        if family in ("Noto Color Emoji", "Emojify Color Emoji"):  # ours is Noto under its own name
             return "Noto Color Emoji (Google)"
         return family
 

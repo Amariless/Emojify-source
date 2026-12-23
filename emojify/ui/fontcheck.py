@@ -43,6 +43,17 @@ def emoji_family() -> str:
     return EMOJI_FAMILY
 
 
+def use_for_all_text(family: str) -> bool:
+    """Make `family` the font for emojis in every widget's text, not only the grid: combo boxes, labels,
+    buttons, notices. Otherwise Qt asks the system for its emoji font, the blank COLRv1 one on Fedora.
+    Text symbols (♥, ☆, → without the emoji selector) keep coming from text fonts. Qt 6.9 and newer."""
+    if not hasattr(QFontDatabase, "addApplicationEmojiFontFamily"):
+        return False
+    if family not in QFontDatabase.applicationEmojiFontFamilies():
+        QFontDatabase.addApplicationEmojiFontFamily(family)
+    return True
+
+
 def _font_files(raw: QRawFont) -> str:
     # Identify the font by family, style and glyph count; changes when the font is updated.
     return f"{raw.familyName()}|{raw.styleName()}|{raw.unitsPerEm()}|{raw.glyphIndexesForString('😀🫩')}"

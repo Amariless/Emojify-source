@@ -126,6 +126,7 @@ class EmojifyApp(QObject):
         self.index = SearchIndex(self.db.emojis, self.cfg.general.languages, self.st.custom_words)
         self.supported = fontcheck.supported(self.db)
         self.family = fontcheck.emoji_family()
+        fontcheck.use_for_all_text(self.family)
         self.target_class = ""
         self.icon = app_icon()
         self._applied = asdict(self.cfg)
