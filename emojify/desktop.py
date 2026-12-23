@@ -185,21 +185,19 @@ class Desktop:
         from .debug import log
 
         log("notify:", summary, "|", body)
-        # busctl comes with systemd, unlike notify-send (libnotify).
-        commands = (
-            ["busctl", "--user", "call", "--", "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
-             "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", "Emojify", "0", icon, summary, body, "0", "0",
-             str(timeout_ms)],
-            ["notify-send", "-a", "Emojify", "-i", icon, "-t", str(timeout_ms), "--", summary, body],
-        )
-        for cmd in commands:
-            if shutil.which(cmd[0]) is None:
-                continue
-            try:
-                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        from . import dbusmini
+
+        def send() -> None:  # in a thread: a slow or missing notification service must not freeze the UI
+            if dbusmini.notify("Emojify", icon, summary, body, timeout_ms):
                 return
-            except OSError:
-                continue
+            if shutil.which("notify-send"):  # no session bus reachable from here: libnotify may still manage
+                try:
+                    subprocess.run(["notify-send", "-a", "Emojify", "-i", icon, "-t", str(timeout_ms), "--",
+                                    summary, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+
+        threading.Thread(target=send, name="emojify-notify", daemon=True).start()
 
     def uses_systemd_session(self) -> bool:
         """The session starts graphical-session.target (Plasma, GNOME): the systemd unit works.

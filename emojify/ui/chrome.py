@@ -154,7 +154,7 @@ class TitleBar(QWidget):
 
     close_clicked = Signal()
 
-    def __init__(self, title: str, icon: QIcon, parent: QWidget, colors: theme.Colors) -> None:
+    def __init__(self, title: str, icon: QIcon, parent: QWidget, colors: theme.Colors, minimize: bool = False) -> None:
         super().__init__(parent)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(4, 0, 0, 0)
@@ -165,6 +165,16 @@ class TitleBar(QWidget):
         self.title = QLabel(title, self)
         self.title.setStyleSheet("font-weight: 600;")
         lay.addWidget(self.title, 1)
+        if minimize:
+            mini = QToolButton(self)
+            mini.setObjectName("titleButton")
+            mini.setIcon(icons.icon("minimize", colors.muted, None, 16))
+            mini.setToolTip(_("Minimizar"))
+            mini.setAccessibleName(_("Minimizar"))
+            mini.setFixedSize(30, 28)
+            mini.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            mini.clicked.connect(lambda: self.window().showMinimized())
+            lay.addWidget(mini)
         self.close_btn = QToolButton(self)
         self.close_btn.setObjectName("titleButton")
         self.close_btn.setIcon(icons.icon("close", colors.muted, None, 16))

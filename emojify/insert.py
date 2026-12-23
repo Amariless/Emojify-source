@@ -221,7 +221,9 @@ class Inserter(QObject):
         self.cfg = cfg
         self.picker_active = picker_active
         self.dc = clip if clip is not None and clip.available else None
-        self.keyboard = keyboard if keyboard is not None and keyboard.available() else Keyboard()
+        # A keyboard with ensure() (the RemoteDesktop portal) becomes available once the user allows it.
+        usable = keyboard is not None and (keyboard.available() or hasattr(keyboard, "ensure"))
+        self.keyboard = keyboard if usable else Keyboard()
         self.restore_ok = restore_ok
         self._state = self.IDLE
         self._text = ""
@@ -332,7 +334,11 @@ class Inserter(QObject):
             return
         if not self.keyboard.available():
             self.set_plain(text)
-            self.finished.emit(False, _("Copiado al portapapeles: pégalo con Ctrl+V (Emojify no puede pegar solo aquí)."))
+            ensure = getattr(self.keyboard, "ensure", None)
+            if ensure is not None and not getattr(self.keyboard, "denied", False):
+                ensure()  # asks the user for keyboard access (once): the next emoji is pasted
+            self.finished.emit(False, getattr(self.keyboard, "hint", "") or
+                               _("Copiado al portapapeles: pégalo con Ctrl+V (Emojify no puede pegar solo aquí)."))
             return
         log("insert", text, "target", target_class, "focused" if focused else "after focus change")
         self._restore_timer.stop()  # still holding the user's original clipboard from the last batch

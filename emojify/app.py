@@ -109,6 +109,7 @@ class Bus(QObject):
 class EmojifyApp(QObject):
     _update_done = Signal(int, str, object)  # exit code, message, callback (from the update thread)
     _app_update_done = Signal(str, bool, object)  # latest version ("" if unknown), notify, callback
+    keyboard_changed = Signal()  # the RemoteDesktop portal session started or ended (from a thread)
 
     def __init__(self, qapp: QApplication) -> None:
         super().__init__()
@@ -151,6 +152,9 @@ class EmojifyApp(QObject):
             self.inserter = Inserter(self.cfg, picker_active=lambda: self.picker_focused, clip=self.dc,
                                      keyboard=desk.keyboard(),
                                      restore_ok=desk.clipboard_without_focus(self.dc) or desk.session == "x11")
+        if hasattr(self.inserter.keyboard, "ensure"):
+            self.inserter.keyboard._on_change = self.keyboard_changed.emit
+            self.keyboard_changed.connect(self._keyboard_changed)
         self.inserter.finished.connect(self._insert_finished)
         self.inserter.batch_done.connect(self._batch_done)
         self.inserter.need_target_focus.connect(lambda: self.picker.focus_target())
@@ -237,7 +241,10 @@ class EmojifyApp(QObject):
         return rows
 
     def _check_keyboard(self) -> None:
-        if not self.inserter.keyboard.available():
+        kb = self.inserter.keyboard
+        if hasattr(kb, "ensure"):  # RemoteDesktop portal: the welcome window explains it; asked on first paste
+            return
+        if not kb.available():
             desk.notify(_("Emojify no puede simular el teclado"),
                        _("Los emojis se copiarán al portapapeles: pégalos con Ctrl+V.") + " "
                        + _("Vuelve a ejecutar install.sh: da a tu sesión acceso al teclado."))
@@ -399,6 +406,11 @@ class EmojifyApp(QObject):
         self._welcome.show()
         self._welcome.raise_()
         self._welcome.activateWindow()
+
+    def _keyboard_changed(self) -> None:
+        welcome = getattr(self, "_welcome", None)
+        if welcome is not None:
+            welcome._refresh_permission()
 
     def welcome_closed(self) -> None:
         log("welcome closed")

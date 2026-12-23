@@ -263,9 +263,34 @@ class WaylandDesktop(Desktop):
     def __init__(self) -> None:
         super().__init__()
         self.shortcut_ok = False
+        self.portal = None  # PortalKeyboard, when pasting goes through the RemoteDesktop portal
+
+    def start_helpers(self) -> None:
+        if self.portal is not None:
+            self.portal.ensure(interactive=False)  # a remembered permission: no dialog
+
+    def close(self) -> None:
+        if self.portal is not None:
+            self.portal.close()
 
     def keyboard(self):
-        return VirtualKeyboard()
+        kb = VirtualKeyboard()
+        if kb.available():
+            return kb
+        return self._portal_keyboard()
+
+    def _portal_keyboard(self):
+        """The RemoteDesktop portal when there is no virtual keyboard nor a usable uinput device."""
+        from .insert import Keyboard
+        from .portal import PortalKeyboard, portal_has_remote_desktop
+
+        uinput = Keyboard()
+        if uinput.available():
+            return uinput  # install.sh's udev rule: no dialog needed
+        if portal_has_remote_desktop():
+            self.portal = PortalKeyboard()
+            return self.portal
+        return None
 
     def _register(self, sequence: str, exec_path: str) -> str | None:
         return None
@@ -309,7 +334,8 @@ class GnomeDesktop(WaylandDesktop):
     shortcut_kind = "compositor"
 
     def keyboard(self):
-        return None  # Mutter has no virtual keyboard protocol for apps (uinput still works)
+        # Mutter has no virtual keyboard protocol for apps: uinput (udev rule) or the RemoteDesktop portal.
+        return self._portal_keyboard()
 
     def _gs(self, *args: str) -> str | None:
         return run("gsettings", *args)

@@ -33,6 +33,7 @@ SVG: dict[str, str] = {
     "settings": '<circle cx="12" cy="12" r="8.4" fill="none" stroke="#000" stroke-width="3.2" stroke-dasharray="3.3 3.3"/>'
                 f'<circle cx="12" cy="12" r="6.2" {_S}/><circle cx="12" cy="12" r="2.4" {_S}/>',
     "close": f'<path d="M6 6l12 12M18 6 6 18" {_S}/>',
+    "minimize": f'<path d="M6 12h12" {_S}/>',
     "search": f'<circle cx="10.5" cy="10.5" r="6.5" {_S}/><path d="M15.5 15.5 21 21" {_S}/>',
     "general": f'<path d="M4 7h9M17 7h3M4 17h3M11 17h9" {_S}/><circle cx="15" cy="7" r="2.2" {_S}/><circle cx="9" cy="17" r="2.2" {_S}/>',
     "insertion": f'<rect x="2.5" y="6" width="19" height="12" rx="2.2" {_S}/><path d="M6.5 10h.5M10 10h.5M13.5 10h.5M17 10h.5M7.5 14h9" {_S}/>',

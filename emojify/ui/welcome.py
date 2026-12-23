@@ -97,7 +97,7 @@ class WelcomeWindow(CardMixin, QWidget):
         lay = QVBoxLayout(body)
         lay.setContentsMargins(8, 0, 8, 8)  # room for the cards' shadow
         lay.setSpacing(8)
-        bar = TitleBar(_("Bienvenida a Emojify"), self.app.icon, body, self.colors)
+        bar = TitleBar(_("Bienvenida a Emojify"), self.app.icon, body, self.colors, minimize=True)
         bar.close_clicked.connect(self.close)
         lay.addWidget(bar)
         lay.addLayout(self._header())
@@ -208,6 +208,9 @@ class WelcomeWindow(CardMixin, QWidget):
             return _("El emoji se escribe en la app donde estás, sin que pierda el foco.")
         if app.inserter.keyboard.available():
             return _("Eliges, el selector se cierra y el emoji se pega en la app donde estabas.")
+        if hasattr(app.inserter.keyboard, "ensure"):
+            return _("Eliges, el selector se cierra y el emoji se pega en la app donde estabas, con un permiso "
+                     "de teclado que el sistema pide una vez.")
         return _("Aquí Emojify copia el emoji y te avisa: pégalo con Ctrl+V. Para que se pegue solo, "
                  "vuelve a ejecutar install.sh.")
 
@@ -388,7 +391,50 @@ class WelcomeWindow(CardMixin, QWidget):
         lay.addWidget(sep)
         self._switch_row(lay, _("Abrir Emojify al iniciar sesión"), cfg.system.autostart,
                          lambda on: self._set(lambda: setattr(cfg.system, "autostart", on)))
+        if hasattr(self.app.inserter.keyboard, "ensure"):
+            sep = QFrame()
+            sep.setObjectName("separator")
+            lay.addWidget(sep)
+            lay.addLayout(self._permission_row())
         return card
+
+    def _permission_row(self) -> QHBoxLayout:
+        """RemoteDesktop portal (GNOME): asks the system for keyboard access, which it remembers."""
+        row = QHBoxLayout()
+        texts = QVBoxLayout()
+        texts.setSpacing(1)
+        title = QLabel(_("Pegar solo"))
+        texts.addWidget(title)
+        self._perm_note = QLabel()
+        self._perm_note.setObjectName("muted")
+        self._perm_note.setWordWrap(True)
+        texts.addWidget(self._perm_note)
+        row.addLayout(texts, 1)
+        self._perm_button = QPushButton(_("Permitir…"))
+        self._perm_button.setAccessibleName(_("Permitir que Emojify use el teclado"))
+        self._perm_button.clicked.connect(self._ask_permission)
+        row.addWidget(self._perm_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._refresh_permission()
+        return row
+
+    def _ask_permission(self) -> None:
+        self.app.inserter.keyboard.ensure()
+        self._refresh_permission()
+
+    def _refresh_permission(self) -> None:
+        if not hasattr(self, "_perm_note"):
+            return
+        kb = self.app.inserter.keyboard
+        if kb.available():
+            note, button = _("Permitido: los emojis se pegan solos."), False
+        elif getattr(kb, "_starting", False):
+            note, button = _("Responde al diálogo de permiso que abrió el sistema."), False
+        else:
+            note = _("El sistema te pedirá una vez permiso para que Emojify use el teclado. Sin él, el emoji "
+                     "se copia y lo pegas con Ctrl+V.")
+            button = True
+        self._perm_note.setText(note)
+        self._perm_button.setVisible(button)
 
     def _look_card(self) -> QFrame:
         cfg = self.app.cfg
@@ -467,6 +513,14 @@ class WelcomeWindow(CardMixin, QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         self.paint_card()
+
+    def mousePressEvent(self, event) -> None:
+        """The window moves from any empty spot, not only the title bar."""
+        handle = self.windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and handle is not None:
+            handle.startSystemMove()
+            return
+        super().mousePressEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape and not self._edit.isVisible():
