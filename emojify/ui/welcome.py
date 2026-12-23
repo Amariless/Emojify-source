@@ -298,6 +298,10 @@ class WelcomeWindow(CardMixin, QWidget):
             none.setObjectName("muted")
             self._caps.addWidget(none)
         ok, text = self._shortcut_state(seq)
+        if not ok and not getattr(self, "_rechecked", False):
+            # On a first start the desktop may still be saving the shortcut (GNOME's gsettings): look again.
+            self._rechecked = True
+            QTimer.singleShot(2000, self, self._refresh_shortcut)  # dropped if the window closes first
         self._status.setText(text)
         self._status.setObjectName("muted" if ok else "warn")
         self._status.style().unpolish(self._status)

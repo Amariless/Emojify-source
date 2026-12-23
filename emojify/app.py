@@ -111,6 +111,7 @@ class Bus(QObject):
 class EmojifyApp(QObject):
     _update_done = Signal(int, str, object)  # exit code, message, callback (from the update thread)
     _app_update_done = Signal(str, bool, object)  # latest version ("" if unknown), notify, callback
+    desktop_ready = Signal()  # setup_desktop finished: the shortcut is registered (or not)
     colors_changed = Signal()  # the desktop's colors or light/dark changed (any thread)
     keyboard_changed = Signal()  # the RemoteDesktop portal session started or ended (from a thread)
 
@@ -179,6 +180,7 @@ class EmojifyApp(QObject):
         self._kde_watch.fileChanged.connect(self._color_file_changed)
         self._kde_watch.directoryChanged.connect(self._color_file_changed)
         self.colors_changed.connect(self._colors_changed)
+        self.desktop_ready.connect(self._desktop_ready)
         syscolors.watch_portal(self.colors_changed.emit)
         qapp.paletteChanged.connect(lambda _p: self.colors_changed.emit())
         qapp.styleHints().colorSchemeChanged.connect(lambda _s: self.colors_changed.emit())
@@ -243,6 +245,7 @@ class EmojifyApp(QObject):
         def done(notes: list[tuple[str, str]]) -> None:
             for summary, body in notes:
                 desk.notify(summary, body)
+            self.desktop_ready.emit()  # the welcome shows the shortcut's real state now (any thread)
 
         if desktop.integrate_appimage():
             log("AppImage: menu entry and D-Bus activation updated")
@@ -429,6 +432,11 @@ class EmojifyApp(QObject):
         self._welcome.show()
         self._welcome.raise_()
         self._welcome.activateWindow()
+
+    def _desktop_ready(self) -> None:
+        welcome = getattr(self, "_welcome", None)
+        if welcome is not None:
+            welcome._refresh_shortcut()
 
     def _keyboard_changed(self) -> None:
         welcome = getattr(self, "_welcome", None)
