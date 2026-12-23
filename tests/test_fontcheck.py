@@ -5,7 +5,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QImage, QPainter
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter
+from PySide6.QtWidgets import QApplication
 
 from emojify.ui import fontcheck
 
@@ -17,7 +18,8 @@ needs_font = pytest.mark.skipif(NOTO is None or importlib.util.find_spec("fontTo
 
 
 def _app():
-    return QGuiApplication.instance() or QGuiApplication([])
+    # QApplication, not QGuiApplication: it is shared with the tests that open widgets
+    return QApplication.instance() or QApplication([])
 
 
 def colored_pixels(family: str, text: str = "😀") -> int:
@@ -85,7 +87,7 @@ def test_text_outside_the_grid_draws_emojis_with_the_bundled_font(tmp_path):
     if not fontcheck.use_for_all_text("Emojify Color Emoji"):
         pytest.skip("Qt older than 6.9")
     try:
-        ui = QGuiApplication.font()
+        ui = QApplication.font()
         assert "Emojify Color Emoji" in _families_drawing("✋🏽  Medium", ui)
         assert "Emojify Color Emoji" not in _families_drawing("Medium", ui)
     finally:
