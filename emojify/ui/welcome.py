@@ -28,7 +28,7 @@ from .picker import TONE_NAMES
 if TYPE_CHECKING:
     from ..app import EmojifyApp
 
-THEMES = [("system", N_("Sistema")), ("light", N_("Claro")), ("dark", N_("Oscuro"))]
+THEMES = [("auto", N_("Automático")), ("system", N_("Sistema")), ("light", N_("Claro")), ("dark", N_("Oscuro"))]
 SIZES = [(24, N_("Compacto")), (32, N_("Normal")), (40, N_("Grande"))]
 WAVE = "\U0001F44B"  # waving hand, shown in each skin tone
 PREVIEW = "\U0001F600 \U0001F389 \u2764\ufe0f \U0001F44D \U0001F525"

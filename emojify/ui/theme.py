@@ -1,4 +1,5 @@
-"""Colors derived from the KDE palette (or a forced light/dark variant)."""
+"""The app's colors: its own light and dark palettes ("auto" follows the system's light/dark), or the
+desktop's colors ("system"), with every text color checked for 4.5:1 against what it sits on."""
 
 from __future__ import annotations
 
@@ -89,21 +90,49 @@ def system_is_dark() -> bool:
     return QGuiApplication.palette().color(QPalette.ColorRole.Window).lightness() < 128
 
 
-def colors(mode: str = "system", translucent: bool = False) -> Colors:
-    pal = QGuiApplication.palette()
-    accent = pal.color(QPalette.ColorRole.Highlight)  # Plasma maps the accent color to Highlight
-    sys_dark = system_is_dark()
-    dark = sys_dark if mode == "system" else mode == "dark"
+@dataclass(frozen=True)
+class Palette:
+    window: QColor
+    text: QColor
+    base: QColor
+    accent: QColor
 
-    if dark == sys_dark:
-        window = pal.color(QPalette.ColorRole.Window)
-        text = pal.color(QPalette.ColorRole.WindowText)
-        base = pal.color(QPalette.ColorRole.Base)
-    elif dark:
-        window, text, base = QColor("#202326"), QColor("#fcfcfc"), QColor("#141618")
-    else:
-        window, text, base = QColor("#f7f7f8"), QColor("#232629"), QColor("#ffffff")
 
+# The app's own palettes. The light accent is a deeper blue so white text on it stays readable.
+APP_DARK = Palette(QColor("#202326"), QColor("#fcfcfc"), QColor("#141618"), QColor("#3daee9"))
+APP_LIGHT = Palette(QColor("#f7f7f8"), QColor("#232629"), QColor("#ffffff"), QColor("#1f6fb5"))
+INK = (QColor("#ffffff"), QColor("#141618"))
+
+
+def readable_on(bg: QColor, *preferred: QColor | None) -> QColor:
+    """The first preferred color with 4.5:1 on bg, else white or near-black, whichever reads better."""
+    for c in preferred:
+        if c is not None and contrast(c, bg) >= 4.5:
+            return c
+    return max(INK, key=lambda c: contrast(c, bg))
+
+
+def _resolve(mode: str) -> tuple[bool, QColor, QColor, QColor, QColor, QColor]:
+    """dark, window, text, base, accent, accent text."""
+    if mode == "system":
+        from .. import syscolors
+
+        d = syscolors.current()
+        dark = d.window.lightness() < 128 if d.window is not None else (
+            d.dark if d.dark is not None else system_is_dark())
+        app = APP_DARK if dark else APP_LIGHT
+        window = d.window or app.window
+        text = readable_on(window, d.text, app.text)
+        base = d.base or app.base
+        accent = d.accent or app.accent
+        return dark, window, text, base, accent, readable_on(accent, d.accent_text)
+    dark = system_is_dark() if mode not in ("light", "dark") else mode == "dark"
+    app = APP_DARK if dark else APP_LIGHT
+    return dark, app.window, app.text, app.base, app.accent, readable_on(app.accent)
+
+
+def colors(mode: str = "auto", translucent: bool = False) -> Colors:
+    dark, window, text, base, accent, accent_text = _resolve(mode)
     alpha = 226 if translucent else 255
     surface = mix(window, base if dark else QColor("#ffffff"), 0.55)
     return Colors(
@@ -113,7 +142,7 @@ def colors(mode: str = "system", translucent: bool = False) -> Colors:
         text=text,
         muted=_muted(text, window),
         accent=accent,
-        accent_text=pal.color(QPalette.ColorRole.HighlightedText),
+        accent_text=accent_text,
         hover=_with_alpha(text, 22),
         selected=_selected(accent, text, window, dark),
         border=_with_alpha(text, 30 if dark else 22),

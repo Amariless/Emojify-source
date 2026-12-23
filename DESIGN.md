@@ -93,7 +93,7 @@ Spacing: shadow-margin 18px, card-x 14px, card-y 6px, row-y 8px, section-gap 10p
 Radius: window 14px, card 10px, button 8px, menu 8px, input 7px, tab 7px, item 6px, keycap 5px
 North Star: "The Pocket Tool"
 Rules:
-- The Borrowed Palette Rule. Never hardcode a UI color that the system palette can provide; a new color
+- The Two Palettes Rule. Colors come from the app's own light/dark palette or, with "System colors", the desktop's; a new color
 - The Readable Secondary Rule. Muted text is computed, not picked: it must reach 4.5:1 against the window
 - The One Family Rule. Hierarchy comes from weight (400/600) and one small size step; adding a second
 - The Single Lift Rule. A card may lift from the window; nothing lifts from a card.

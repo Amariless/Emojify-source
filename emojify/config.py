@@ -13,7 +13,7 @@ from . import paths
 
 OPEN_VIEWS = ("recents", "favorites", "last_category")
 POSITIONS = ("tray", "center", "cursor")
-THEMES = ("system", "light", "dark")
+THEMES = ("auto", "system", "light", "dark")
 METHODS = ("paste", "clipboard")
 
 DEFAULT_TERMINALS = [
@@ -51,7 +51,7 @@ class Window:
     position: str = "tray"  # tray (junto a la bandeja) | center | cursor
     pinned: bool = False  # abrir donde se dejó la última vez (botón 📌)
     show_in_taskbar: bool = True
-    theme: str = "system"  # system | light | dark
+    theme: str = "auto"  # auto (own palette, light/dark like the system) | system (desktop colors) | light | dark
     emoji_size: int = 32
     columns: int = 9
     rows: int = 6
@@ -91,7 +91,7 @@ class Config:
         if w.position not in POSITIONS:
             w.position = "tray"
         if w.theme not in THEMES:
-            w.theme = "system"
+            w.theme = "auto"
         w.emoji_size = min(max(int(w.emoji_size), 16), 96)
         w.columns = min(max(int(w.columns), 4), 20)
         w.rows = min(max(int(w.rows), 2), 15)
@@ -164,7 +164,7 @@ COMMENTS = {
         "position": "Posición: tray (sobre la bandeja) | center | cursor (encima del ratón)",
         "pinned": "Abrir donde la dejaste al arrastrarla (botón 📌 de la ventana)",
         "show_in_taskbar": "Mostrar el icono en la barra de tareas mientras está abierta",
-        "theme": "Tema: system | light | dark",
+        "theme": "Tema: auto | system | light | dark",
         "emoji_size": "Tamaño de los emojis en píxeles lógicos",
         "columns": "Columnas de la cuadrícula",
         "rows": "Filas visibles de la cuadrícula",

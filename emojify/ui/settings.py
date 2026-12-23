@@ -43,7 +43,7 @@ LANGUAGE_NAMES = {
 OPEN_VIEW_LABELS = {"recents": "Recientes", "favorites": "Favoritos", "last_category": "Última categoría vista"}
 POSITION_LABELS = {"tray": "Sobre la bandeja del sistema", "center": "Centrada en la pantalla",
                    "cursor": "Encima del ratón"}
-THEME_LABELS = {"system": "Seguir el sistema", "light": "Claro", "dark": "Oscuro"}
+THEME_LABELS = {"auto": "Automático", "system": "Colores del sistema", "light": "Claro", "dark": "Oscuro"}
 METHOD_LABELS = {"paste": "Insertar en la ventana activa", "clipboard": "Solo copiar al portapapeles"}
 PAGES = [("general", "general", "General"), ("insertion", "insertion", "Inserción"),
          ("window", "window", "Apariencia"), ("system", "system", "Sistema"), ("about", "about", "Acerca de")]

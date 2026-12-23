@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from . import APP_ID, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE, __version__, builder, config, emojidata, i18n, paths, state
 from .cli import UP_TO_DATE, UPDATED_NO_NEW, update_data
 from .debug import install_error_log, log
-from . import desktop
+from . import desktop, syscolors
 from .desktop import WINDOWS
 from .i18n import _
 from .search import SearchIndex
@@ -111,6 +111,7 @@ class Bus(QObject):
 class EmojifyApp(QObject):
     _update_done = Signal(int, str, object)  # exit code, message, callback (from the update thread)
     _app_update_done = Signal(str, bool, object)  # latest version ("" if unknown), notify, callback
+    colors_changed = Signal()  # the desktop's colors or light/dark changed (any thread)
     keyboard_changed = Signal()  # the RemoteDesktop portal session started or ended (from a thread)
 
     def __init__(self, qapp: QApplication) -> None:
@@ -171,13 +172,16 @@ class EmojifyApp(QObject):
 
         self.tray: QSystemTrayIcon | None = None
         self._sync_tray()
-        if STANDALONE_LINUX:
-            # No Plasma integration in the standalone build: follow kdeglobals ourselves.
-            self._kde_watch = QFileSystemWatcher([str(theme.kdeglobals_path())], self)
-            self._kde_watch.fileChanged.connect(self._kdeglobals_changed)
-        # Follow Plasma theme / accent changes live.
-        qapp.paletteChanged.connect(lambda _p: QTimer.singleShot(50, self.picker.apply_config))
-        qapp.styleHints().colorSchemeChanged.connect(lambda _s: QTimer.singleShot(50, self.picker.apply_config))
+        # Follow the desktop's colors live: kdeglobals and gtk.css by file watch, the portal by its signal.
+        self._kde_watch = QFileSystemWatcher(self)
+        self._color_files = [str(theme.kdeglobals_path()), *map(str, syscolors.gtk_css_files())]
+        self._watch_color_files()
+        self._kde_watch.fileChanged.connect(self._color_file_changed)
+        self._kde_watch.directoryChanged.connect(self._color_file_changed)
+        self.colors_changed.connect(self._colors_changed)
+        syscolors.watch_portal(self.colors_changed.emit)
+        qapp.paletteChanged.connect(lambda _p: self.colors_changed.emit())
+        qapp.styleHints().colorSchemeChanged.connect(lambda _s: self.colors_changed.emit())
 
         if not paths.CONFIG_FILE.exists():
             config.save(self.cfg)
@@ -192,10 +196,25 @@ class EmojifyApp(QObject):
         QTimer.singleShot(60_000, self._maybe_check_updates)
         QTimer.singleShot(0, self.setup_desktop)
 
-    def _kdeglobals_changed(self, path: str) -> None:
-        if path not in self._kde_watch.files():
-            self._kde_watch.addPath(path)  # Plasma replaces the file, which drops the watch
-        use_kde_palette(self.qapp)
+    def _watch_color_files(self) -> None:
+        """Watch each color file, or its folder until the file exists (Plasma and editors replace files)."""
+        for i, f in enumerate(self._color_files):
+            folder = os.path.dirname(f)
+            if os.path.exists(f):
+                if f not in self._kde_watch.files():
+                    self._kde_watch.addPath(f)
+            elif i and os.path.isdir(folder) and folder not in self._kde_watch.directories():  # gtk-4.0/, gtk-3.0/
+                self._kde_watch.addPath(folder)
+
+    def _color_file_changed(self, path: str) -> None:
+        self._watch_color_files()
+        if STANDALONE_LINUX and path == self._color_files[0]:
+            use_kde_palette(self.qapp)  # no Plasma integration in the standalone build
+        self.colors_changed.emit()
+
+    def _colors_changed(self) -> None:
+        syscolors.invalidate()
+        QTimer.singleShot(50, self.picker.apply_config)
 
     def _make_picker(self) -> Picker:
         picker = Picker(self.cfg, self.st, self.db, self.index, self.supported, self.family)
