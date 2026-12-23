@@ -22,7 +22,7 @@ from ..emojidata import TONE_SWATCHES, Emoji, EmojiDB
 from ..search import SearchIndex
 from ..state import State
 from . import fontcheck, theme
-from .effects import fade_in, kwindoweffects, ms, rounded_region, set_animations, shadow_pixmap
+from .effects import fade_in, kwindoweffects, ms, rounded_region, see_through, set_animations, shadow_pixmap
 from .grid import SCROLLBAR_MARGIN, SCROLLBAR_WIDTH, EmojiGrid
 from . import placement
 from . import icons
@@ -319,7 +319,7 @@ class Picker(QWidget):
         self.capture_mode = False
         self._seq = 0  # command counter for the KWin script (see kwin/contents/code/main.js)
         self._anim: QPropertyAnimation | None = None
-        self.colors = theme.colors(cfg.window.theme, cfg.window.blur)
+        self.colors = theme.colors(cfg.window.theme, see_through(cfg.window.blur))
 
         self._set_caption("")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -508,7 +508,7 @@ class Picker(QWidget):
     def apply_config(self) -> None:
         w = self.cfg.window
         set_animations(w.animations)
-        self.colors = c = theme.colors(w.theme, w.blur and kwindoweffects.blur_available())
+        self.colors = c = theme.colors(w.theme, see_through(w.blur))
         self.grid.configure(self.emoji_family, w.emoji_size, w.columns, w.rows, c)
         self.grid.delegate.favorites = set(self.st.favorites)
         self._apply_grid_layout()

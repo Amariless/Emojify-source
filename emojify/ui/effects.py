@@ -46,6 +46,12 @@ class _KWindowEffects:
 kwindoweffects = _KWindowEffects()
 
 
+def see_through(blur_setting: bool) -> bool:
+    """Translucent window background only when KWin confirms it blurs what is behind: without blur
+    (GNOME, Cinnamon, XFCE, our own Qt build) the text would sit on top of whatever window is behind."""
+    return blur_setting and kwindoweffects.blur_available()
+
+
 def rounded_region(rect: QRect, radius: int) -> QRegion:
     path = QPainterPath()
     path.addRoundedRect(QRectF(rect), radius, radius)

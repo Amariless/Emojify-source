@@ -256,3 +256,16 @@ def test_x11_shortcut_opens_again_after_its_release_went_to_the_grab(monkeypatch
         assert len(opened) == 2
     finally:
         cap.conn = None
+
+
+def test_windows_are_opaque_unless_kwin_blurs(monkeypatch):
+    """Without blur (GNOME, Cinnamon, XFCE, our own Qt build) a translucent window shows the terminal
+    behind it through the text: Manjaro's welcome window was hard to read."""
+    from emojify.ui import effects, theme
+
+    monkeypatch.setattr(effects.kwindoweffects, "blur_available", lambda: False)
+    assert not effects.see_through(True)
+    assert theme.colors("light", effects.see_through(True)).window.alpha() == 255
+    monkeypatch.setattr(effects.kwindoweffects, "blur_available", lambda: True)
+    assert effects.see_through(True) and not effects.see_through(False)
+    assert theme.colors("light", effects.see_through(True)).window.alpha() < 255

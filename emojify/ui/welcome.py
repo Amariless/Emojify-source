@@ -22,7 +22,7 @@ from ..desktop import WINDOWS
 from ..i18n import N_, _
 from . import icons, theme
 from .chrome import SHADOW, CardMixin, Switch, TitleBar, lift, rgba, stylesheet
-from .effects import fade_in
+from .effects import fade_in, see_through
 from .picker import TONE_NAMES
 
 if TYPE_CHECKING:
@@ -88,7 +88,7 @@ class WelcomeWindow(CardMixin, QWidget):
     def build(self) -> None:
         """(Re)build in the current language and theme."""
         cfg = self.app.cfg
-        self.colors = theme.colors(cfg.window.theme, cfg.window.blur)
+        self.colors = theme.colors(cfg.window.theme, see_through(cfg.window.blur))
         self.setWindowTitle(_("Bienvenida a Emojify"))
         if self._body is not None:
             self.outer.removeWidget(self._body)
