@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Instalación de usuario de Emojify. Uso: ./install.sh
-# Funciona en cualquier distro con Plasma 6 (x86_64). No instala paquetes: la release trae Python,
-# Qt y la fuente de emojis. Solo pide sudo si tu sesión todavía no puede usar el teclado (regla udev).
+# Funciona en cualquier distro x86_64 (Plasma, GNOME, Cinnamon, XFCE, MATE, LXQt, Sway, Hyprland...).
+# No instala paquetes: la release trae Python, Qt y la fuente de emojis. Solo pide sudo en Plasma y GNOME
+# sobre Wayland, si tu sesión todavía no puede usar el teclado virtual (regla udev).
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,16 +17,27 @@ warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31mxx\033[0m %s\n' "$*"; exit 1; }
 
 # 0. Entorno
-[[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] || warn "No parece una sesión de KDE Plasma: el atajo y la posición dependen de KWin."
-if command -v kwin_wayland >/dev/null; then
+desk="${XDG_CURRENT_DESKTOP:-}"
+session="${XDG_SESSION_TYPE:-}"
+[[ -z "$session" && -n "${WAYLAND_DISPLAY:-}" ]] && session=wayland
+[[ -z "$session" ]] && session=x11
+kde=0; [[ "$desk" == *KDE* ]] && kde=1
+if [[ $kde == 1 ]] && command -v kwin_wayland >/dev/null; then
     kwin_major=$(kwin_wayland --version 2>/dev/null | grep -oE '[0-9]+' | head -1 || echo 0)
     [[ "${kwin_major:-0}" -ge 6 ]] || die "Emojify necesita Plasma 6 (KWin ${kwin_major:-?} detectado)."
 fi
+say "Escritorio: ${desk:-desconocido} ($session)"
 
-# 1. Acceso al teclado: crear el teclado virtual con el que se pega (/dev/uinput) y leer el teclado
-#    mientras el selector está abierto. Con el grupo «input» ya lo hay; si no, una regla udev.
+# 1. Acceso al teclado. En X11 no hace falta nada (el servidor X da el atajo, la captura y el pegado),
+#    ni en Sway/Hyprland (protocolo de teclado virtual). En Plasma Wayland sirve para leer el teclado sin
+#    quitarle el foco al chat y para pegar; en GNOME Wayland, para pegar (sin ella, Emojify copia y avisa).
+#    Con el grupo «input» ya lo hay; si no, una regla udev.
+needs_rule=0
+if [[ "$session" == wayland ]] && [[ -z "${SWAYSOCK:-}" && -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    needs_rule=1
+fi
 in_input_group() { id -nG | tr ' ' '\n' | grep -qx input; }
-if ! { [[ -w /dev/uinput ]] && in_input_group; } && ! cmp -s "$SRC/packaging/70-emojify-input.rules" "$RULE"; then
+if [[ $needs_rule == 1 ]] && ! { [[ -w /dev/uinput ]] && in_input_group; } && ! cmp -s "$SRC/packaging/70-emojify-input.rules" "$RULE"; then
     say "Dando a tu sesión acceso al teclado (regla udev con «uaccess»; pide tu contraseña una vez)"
     if sudo install -Dm644 "$SRC/packaging/70-emojify-input.rules" "$RULE"; then
         sudo rm -f /etc/udev/rules.d/60-emojify-uinput.rules  # older name
@@ -83,13 +95,22 @@ kbuildsycoca6 >/dev/null 2>&1 || true
 # 3. Servicio. Las versiones anteriores pegaban con ydotoold; ya no hace falta el servicio propio.
 systemctl --user disable --now emojify-ydotoold.service 2>/dev/null || true
 rm -f "$CONF/systemd/user/emojify-ydotoold.service"
-systemctl --user daemon-reload
+systemctl --user daemon-reload 2>/dev/null || true  # sin systemd de usuario (MX, Devuan, Void): autostart XDG
 
-# 4. KDE: script de KWin, regla de foco, atajo y conflicto con el selector de Plasma
-#    (antes de arrancar el servicio, que si no también lo instalaría a la vez)
-say "Configurando KDE"
-"$BIN" --setup || warn "El script de KWin no se cargó; revisa Ajustes del sistema → Gestión de ventanas → Scripts de KWin"
-systemctl --user enable emojify.service
-systemctl --user restart emojify.service
+# 4. Escritorio: en KDE el script de KWin, la regla de foco y el atajo (antes de arrancar el servicio, que
+#    si no también lo instalaría a la vez); en GNOME un atajo personalizado. También el inicio con la sesión:
+#    servicio systemd donde la sesión lo arranca (Plasma, GNOME), autostart XDG en los demás.
+say "Configurando el escritorio"
+if ! "$BIN" --setup; then
+    [[ $kde == 1 ]] && warn "El script de KWin no se cargó; revisa Ajustes del sistema → Gestión de ventanas → Scripts de KWin"
+fi
+if systemctl --user is-enabled emojify.service >/dev/null 2>&1; then
+    systemctl --user restart emojify.service
+elif [[ $kde == 1 ]]; then
+    systemctl --user enable emojify.service
+    systemctl --user restart emojify.service
+else
+    setsid -f "$BIN" --daemon >/dev/null 2>&1 < /dev/null || true
+fi
 
-say "Listo. Pulsa Meta+. para abrir Emojify (ajustes: emojify --settings)."
+say "Listo. Pulsa Super+. (en Plasma, Meta+.) para abrir Emojify (ajustes: emojify --settings)."
