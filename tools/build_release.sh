@@ -39,7 +39,7 @@ EOF
 done
 
 install -m755 "$ROOT/install.sh" "$ROOT/uninstall.sh" "$OUT/"
-install -m644 "$ROOT/LICENSE" "$ROOT/CHANGELOG.md" "$OUT/"
+install -m644 "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$ROOT/CHANGELOG.md" "$OUT/"
 for f in emojify.service org.emojify.Emojify.service emojify.desktop emojify-launcher.sh 70-emojify-input.rules; do
     install -m644 "$ROOT/packaging/$f" "$OUT/packaging/"
 done

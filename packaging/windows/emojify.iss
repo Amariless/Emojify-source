@@ -38,6 +38,7 @@ Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"
 [Files]
 Source: "..\..\dist\Emojify\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; DestName: "THIRD-PARTY-NOTICES.txt"; Flags: ignoreversion
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"

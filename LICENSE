@@ -19,3 +19,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+The MIT license above does not cover the app icon: emojify/resources/emojify.png and every
+icon made from it (the PNG and .ico files in the packages). It is by Sofyan Rofiq, from
+Flaticon (https://www.flaticon.com/authors/sofyan-rofiq), used under the Flaticon License,
+which requires this credit and does not allow sublicensing. Other third-party parts are
+listed in THIRD-PARTY-NOTICES.md.

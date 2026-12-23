@@ -34,6 +34,7 @@ tree() {  # tree <root> <app dir inside root, e.g. /opt/emojify>
     QT_QPA_PLATFORM=offscreen "$PY" "$ROOT/packaging/make_icons.py" "$ROOT/emojify/resources/emojify.png" \
         "$root/usr/share/icons/hicolor" >/dev/null
     install -m644 "$ROOT/LICENSE" "$root/usr/share/doc/emojify/copyright"
+    install -m644 "$ROOT/THIRD-PARTY-NOTICES.md" "$root/usr/share/doc/emojify/THIRD-PARTY-NOTICES.md"
     install -m644 "$ROOT/packaging/70-emojify-input.rules" "$root/usr/share/doc/emojify/70-emojify-input.rules"
     install -m644 "$ROOT/packaging/io.github.amariless.Emojify.metainfo.xml" "$root/usr/share/metainfo/"
 }
