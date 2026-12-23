@@ -7,8 +7,9 @@ import struct
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from emojify import desktop, wayland, x11
-from emojify.config import Config
+pytest.importorskip("fcntl", reason="Linux backends")
+from emojify import desktop, wayland, x11  # noqa: E402
+from emojify.config import Config  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
