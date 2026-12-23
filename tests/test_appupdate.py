@@ -1,5 +1,6 @@
 import hashlib
 import io
+import sys
 
 import pytest
 
@@ -32,6 +33,7 @@ def test_no_updater_for_a_checkout():
     assert appupdate.pick_asset("other", ASSETS) is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux only")
 def test_appimage_is_detected(monkeypatch):
     monkeypatch.setenv("APPIMAGE", "/tmp/Emojify.AppImage")
     assert appupdate.install_kind() == "appimage"
@@ -56,6 +58,7 @@ def test_download_checks_the_sha256(monkeypatch, tmp_path):
         appupdate.download("u/a", None, tmp_path / "y.AppImage")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux only")
 def test_appimage_replaces_itself(monkeypatch, tmp_path):
     target = tmp_path / "Emojify.AppImage"
     target.write_bytes(b"old")

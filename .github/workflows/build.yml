@@ -103,7 +103,7 @@ jobs:
           curl -fsSL -o emojify/resources/fonts/Twemoji.Mozilla.ttf \
             https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf
       - name: Unit tests
-        run: python -m pytest -q
+        run: python -X faulthandler -m pytest -v
         env:
           QT_QPA_PLATFORM: offscreen
       - name: Emoji font probe
