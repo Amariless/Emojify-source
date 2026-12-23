@@ -70,6 +70,7 @@ else
     [[ -d "$SRC/bundle" ]] && cp -a "$SRC/bundle" "$APP/bundle"
 fi
 if [[ -d "$SRC/fonts" ]]; then
+    rm -rf "$APP/fonts"  # older releases shipped it as NotoColorEmoji.ttf
     mkdir -p "$APP/fonts"
     cp "$SRC"/fonts/*.ttf "$APP/fonts/"
 fi

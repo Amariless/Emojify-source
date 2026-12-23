@@ -52,7 +52,10 @@ else
     echo "warning: no BUNDLE: this release only works with the system's Python and PySide6" >&2
 fi
 if [[ -n "${FONT:-}" ]]; then
-    install -Dm644 "$FONT" "$OUT/fonts/$(basename "$FONT")"
+    mkdir -p "$OUT/fonts"  # under its own family name: see tools/rename_font.py
+    py=$( [[ -x "$ROOT/build/venv/bin/python" ]] && echo "$ROOT/build/venv/bin/python" || echo python3)
+    "$py" "$ROOT/tools/rename_font.py" "$FONT" "$OUT/fonts/EmojifyColorEmoji.ttf"
+    chmod 644 "$OUT/fonts/EmojifyColorEmoji.ttf"
 fi
 # User README: everything except the developer section.
 python3 - "$ROOT/README.md" "$OUT/README.md" <<'EOF'

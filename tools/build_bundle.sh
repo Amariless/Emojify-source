@@ -24,7 +24,7 @@ OUT="$BUILD/bundle/emojify"
 mkdir -p "$BUILD"
 rm -rf "$BUILD/bundle" "$BUILD/pyinstaller"
 uv venv --quiet --clear --python "$PY" --managed-python "$VENV"
-uv pip install --quiet --python "$VENV/bin/python" pyinstaller "$PYSIDE"
+uv pip install --quiet --python "$VENV/bin/python" pyinstaller fonttools "$PYSIDE"  # fonttools: tools/rename_font.py
 
 cd "$ROOT"
 "$VENV/bin/pyinstaller" --noconfirm --clean --name emojify --paths "$ROOT" --strip --log-level WARN \

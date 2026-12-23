@@ -6,7 +6,6 @@ import hashlib
 from functools import lru_cache
 import json
 from pathlib import Path
-import sys
 
 from PySide6.QtGui import QFont, QFontDatabase, QRawFont, QTextLayout
 
@@ -28,12 +27,13 @@ def _bundled_family() -> str | None:
 
 @lru_cache(maxsize=1)
 def emoji_family() -> str:
-    # Releases ship a font: Twemoji on Windows (Segoe UI Emoji has no flags and lags behind
-    # Unicode), Noto Color Emoji on Linux, used only if the system doesn't have it.
-    if sys.platform == "win32" or EMOJI_FAMILY not in QFontDatabase.families():
-        bundled = _bundled_family()
-        if bundled:
-            return bundled
+    # Releases ship a font: Twemoji on Windows (Segoe UI Emoji has no flags and lags behind Unicode),
+    # Noto Color Emoji on Linux under its own family name ("Emojify Color Emoji", tools/rename_font.py).
+    # The shipped font always wins: the system's copy may be a format the bundled Qt can't draw (Fedora's
+    # Noto Color Emoji is COLRv1, and every emoji came out blank). Without one, the system's emoji font.
+    bundled = _bundled_family()
+    if bundled:
+        return bundled
     families = QFontDatabase.families()
     if EMOJI_FAMILY in families:
         return EMOJI_FAMILY

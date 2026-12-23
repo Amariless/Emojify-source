@@ -24,7 +24,9 @@ tree() {  # tree <root> <app dir inside root, e.g. /opt/emojify>
         "$root/usr/lib/systemd/user" "$root/usr/share/doc/emojify" "$root/usr/share/metainfo"
     cp -a "$BUNDLE/." "$root$app/"
     if [ -n "$FONT" ]; then
-        install -Dm644 "$FONT" "$root$app/_internal/emojify/resources/fonts/$(basename "$FONT")"
+        install -d "$root$app/_internal/emojify/resources/fonts"
+        "$PY" "$ROOT/tools/rename_font.py" "$FONT" "$root$app/_internal/emojify/resources/fonts/EmojifyColorEmoji.ttf"
+        chmod 644 "$root$app/_internal/emojify/resources/fonts/EmojifyColorEmoji.ttf"
     fi
     ln -s "$app/emojify" "$root/usr/bin/emojify"
     sed "s|@EXEC@|emojify|g" "$ROOT/packaging/emojify.desktop" > "$root/usr/share/applications/emojify.desktop"
