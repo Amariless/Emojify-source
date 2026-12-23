@@ -628,6 +628,7 @@ class XTestKeyboard:
             x11.XFlush.argtypes = [vp]
             x11.XSync.argtypes = [vp, ctypes.c_int]
             xtst.XTestFakeKeyEvent.argtypes = [vp, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+            x11.XKeysymToKeycode.restype, x11.XKeysymToKeycode.argtypes = ctypes.c_ubyte, [vp, ctypes.c_ulong]
             xtst.XTestQueryExtension.argtypes = [vp] + [ctypes.POINTER(ctypes.c_int)] * 4
             dpy = x11.XOpenDisplay(None)
             ints = [ctypes.c_int() for _i in range(4)]
@@ -643,6 +644,13 @@ class XTestKeyboard:
 
     def available(self) -> bool:
         return self._dpy is not None
+
+    def v_key(self) -> int | None:
+        """The key the X server maps to V right now (any layout), as an evdev code."""
+        if self._dpy is None:
+            return None
+        code = self._x11.XKeysymToKeycode(self._dpy, 0x76)
+        return code - 8 if code > 8 else None
 
     def combo(self, *codes: int) -> None:
         """evdev key codes, pressed in order and released in reverse. Raises OSError."""

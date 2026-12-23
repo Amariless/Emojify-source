@@ -185,3 +185,17 @@ def test_terminal_class_with_instance_and_class():
     assert ins._is_terminal("gnome-terminal-server|Gnome-terminal")
     assert ins._is_terminal("xfce4-terminal|Xfce4-terminal")
     assert not ins._is_terminal("firefox|firefox")
+
+
+@pytest.mark.parametrize("layouts, variants, group, code", [
+    ("us", "", 0, 47),        # QWERTY: V is KEY_V
+    ("us", "dvorak", 0, 52),  # Dvorak: V is on the QWERTY "." key
+    ("fr", "bepo", 0, 22),    # Bépo: V is on the QWERTY "U" key
+    ("ru,us", ",", 0, 47),    # Cyrillic active: the Latin layout's V, which apps use for shortcuts
+])
+def test_paste_finds_v_in_the_users_layout(monkeypatch, layouts, variants, group, code):
+    from emojify import keygrab
+
+    conf = {"LayoutList": layouts, "VariantList": variants, "Model": "pc105", "Options": ""}
+    monkeypatch.setattr(keygrab, "_kconfig", lambda _file, _group, key: conf.get(key, ""))
+    assert keygrab.Xkb().keycode_for(0x76, group) == code

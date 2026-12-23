@@ -38,6 +38,7 @@ TEXT_FORMATS = ("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING
 
 EV_SYN, EV_KEY = 0, 1
 KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V = 29, 42, 47
+XK_V = 0x76  # the keysym of a lowercase v
 _EVENT = struct.Struct("llHHi")  # struct input_event on 64-bit Linux
 
 
@@ -105,7 +106,18 @@ class Keyboard:
     def __init__(self) -> None:
         self._fd: int | None = None
         self.ydotool = Ydotool()
+        self._xkb = None
         self._open()
+
+    def v_key(self) -> int | None:
+        """The key KWin turns into V with the active Plasma layout (kxkbrc); None outside Plasma."""
+        if "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
+            return None
+        from .keygrab import Xkb, current_layout
+
+        if self._xkb is None:
+            self._xkb = Xkb()
+        return self._xkb.keycode_for(XK_V, current_layout())
 
     def _open(self) -> bool:
         if self._fd is not None:
@@ -375,6 +387,16 @@ class Inserter(QObject):
         else:
             self._send_keys()
 
+    def _v_key(self) -> int:
+        """The physical key that is V in the user's layout (Dvorak, Bépo...): keyboards that send physical
+        keys say which one; the portal and the wlroots keyboard send V itself."""
+        find = getattr(self.keyboard, "v_key", None)
+        try:
+            return (find() if find else None) or KEY_V
+        except Exception as exc:  # noqa: BLE001 - a wrong guess must not stop the paste
+            log("V key lookup failed:", exc)
+            return KEY_V
+
     def _send_keys(self) -> None:
         if self._state != self.PASTING:
             return
@@ -385,7 +407,8 @@ class Inserter(QObject):
             self.need_target_focus.emit()
             return
         try:
-            keys = (KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V) if self._terminal else (KEY_LEFTCTRL, KEY_V)
+            v = self._v_key()
+            keys = (KEY_LEFTCTRL, KEY_LEFTSHIFT, v) if self._terminal else (KEY_LEFTCTRL, v)
             self.keyboard.combo(*keys)
         except OSError as exc:
             self._fail(_("No se pudo simular el pegado ({error}).").format(error=exc.strerror or exc))

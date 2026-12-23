@@ -130,6 +130,18 @@ class Xkb:
         if self.compose:
             self.lib.xkb_compose_state_reset(self.compose)
 
+    def keycode_for(self, keysym: int, group: int = 0) -> int | None:
+        """The evdev key that types `keysym` with no modifiers on layout `group`, else on any other layout
+        (a Latin one, for shortcuts on a Cyrillic or Greek layout); None if no layout has it."""
+        self.reset(group)
+        groups = [group] + [g for g in range(4) if g != group]
+        for g in groups:
+            self.lib.xkb_state_update_mask(self.state, 0, 0, 0, 0, 0, g)
+            for code in range(1, 248):
+                if self.lib.xkb_state_key_get_one_sym(self.state, code + 8) == keysym:
+                    return code
+        return None
+
     def repeats(self, code: int) -> bool:
         return bool(self.lib.xkb_keymap_key_repeats(self.keymap, code + 8))
 
