@@ -223,7 +223,7 @@ class SettingsWindow(CardMixin, QWidget):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         head = QHBoxLayout()
-        t = QLabel(title)
+        t = QLabel(_(title))
         t.setObjectName("pageTitle")
         head.addWidget(t, 1)
         if key != "about":
