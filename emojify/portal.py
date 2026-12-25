@@ -162,17 +162,35 @@ class PortalKeyboard:
             self.ensure(interactive=False)
             raise OSError("RemoteDesktop portal session not started")
         bus = dbusmini.session()
+        down: list[int] = []
         try:
             for code, state in [(c, 1) for c in codes] + [(c, 0) for c in reversed(codes)]:
+                if state:
+                    down.append(code)
                 if code in KEYSYMS:
                     bus.call(PORTAL, OBJ, RD, "NotifyKeyboardKeysym", "oa{sv}iu", self._session, {},
                              KEYSYMS[code], state, timeout=2)
                 else:
                     bus.call(PORTAL, OBJ, RD, "NotifyKeyboardKeycode", "oa{sv}iu", self._session, {},
                              code, state, timeout=2)
-        except (dbusmini.DBusError, TimeoutError) as exc:
-            self._session = ""
+        except (OSError, dbusmini.DBusError, TimeoutError) as exc:
+            session, self._session = self._session, ""
+            # Ctrl may be down for the whole desktop: let it go and end the session, without waiting here.
+            threading.Thread(target=self._let_go, args=(bus, session, down), daemon=True).start()
             raise OSError(str(exc)) from exc
+
+    @staticmethod
+    def _let_go(bus: dbusmini.Bus, session: str, down: list[int]) -> None:
+        for code in reversed(down):
+            try:
+                bus.call(PORTAL, OBJ, RD, "NotifyKeyboardKeysym" if code in KEYSYMS else "NotifyKeyboardKeycode",
+                         "oa{sv}iu", session, {}, KEYSYMS.get(code, code), 0, timeout=2)
+            except (OSError, dbusmini.DBusError, TimeoutError):
+                pass
+        try:
+            bus.call(PORTAL, session, "org.freedesktop.portal.Session", "Close", timeout=2)
+        except (OSError, dbusmini.DBusError, TimeoutError):
+            pass
 
     # -- remembered permission -------------------------------------------------------------
 

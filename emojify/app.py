@@ -113,6 +113,7 @@ class EmojifyApp(QObject):
     _app_update_done = Signal(str, bool, object)  # latest version ("" if unknown), notify, callback
     desktop_ready = Signal()  # setup_desktop finished: the shortcut is registered (or not)
     colors_changed = Signal()  # the desktop's colors or light/dark changed (any thread)
+    screen_locked = Signal()  # or about to sleep (from a D-Bus thread)
     keyboard_changed = Signal()  # the RemoteDesktop portal session started or ended (from a thread)
 
     def __init__(self, qapp: QApplication) -> None:
@@ -184,6 +185,15 @@ class EmojifyApp(QObject):
         self.colors_changed.connect(self._colors_changed)
         self.desktop_ready.connect(self._desktop_ready)
         syscolors.watch_portal(self.colors_changed.emit)
+        if not WINDOWS:
+            from . import dbusmini
+
+            self.screen_locked.connect(self._screen_locked)
+            threading.Thread(target=dbusmini.watch_lock, args=(self.screen_locked.emit,), daemon=True).start()
+        for screen in qapp.screens():
+            screen.geometryChanged.connect(self._screens_changed)
+        qapp.screenAdded.connect(lambda screen: screen.geometryChanged.connect(self._screens_changed))
+        qapp.screenRemoved.connect(self._screens_changed)
         qapp.paletteChanged.connect(lambda _p: self.colors_changed.emit())
         qapp.styleHints().colorSchemeChanged.connect(lambda _s: self.colors_changed.emit())
 
@@ -318,6 +328,17 @@ class EmojifyApp(QObject):
     def _picker_hidden(self) -> None:
         self.capture.stop()
         self.capture.watch_pointer(False)
+
+    def _screen_locked(self) -> None:
+        """The keyboard is needed for the password: on X11 the locker can't even start while we hold it."""
+        self.picker.dismiss()
+
+    def _screens_changed(self, *_args) -> None:
+        """A monitor went away or got smaller: don't leave the picker open where it can't be seen (where the
+        compositor places it, it also brings it back)."""
+        if desk.places_window and self.picker.isVisible() and not any(
+                s.geometry().contains(self.picker.frameGeometry()) for s in self.qapp.screens()):
+            self.picker.dismiss()
 
     def _outside_click(self) -> None:
         """Click on another window while the picker is open (capture mode)."""

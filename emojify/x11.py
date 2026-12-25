@@ -41,6 +41,7 @@ SHIFT, LOCK, CONTROL, MOD1, MOD2, MOD4 = 1, 2, 4, 8, 16, 64
 LOCK_VARIANTS = (0, LOCK, MOD2, LOCK | MOD2)  # Caps Lock / Num Lock must not break the shortcut
 BUTTONS_MASK = 256 | 512 | 1024  # Button1..3
 POINTER_POLL_MS = 25
+IDLE_RELEASE_S = 45  # shorter than any automatic screen lock, which can't start while we hold the keyboard
 XKB_STATE_MODS_LOCKED = 1 << 2
 XKB_STATE_LAYOUT_EFFECTIVE = 1 << 7
 
@@ -194,12 +195,14 @@ class XConn:
         """Round trip: every request sent before has been processed by the server."""
         self.pointer()
 
-    def active_window_class(self) -> str:
-        """"instance|class" of the focused window (from the window manager's _NET_ACTIVE_WINDOW)."""
+    def active_window(self) -> int:
+        """The focused window (the window manager's _NET_ACTIVE_WINDOW), 0 if unknown."""
         raw = self.get_property(self.root, "_NET_ACTIVE_WINDOW", 33, 1)  # XA_WINDOW
-        if len(raw) < 4:
-            return ""
-        (win,) = struct.unpack_from("<I", raw)
+        return struct.unpack_from("<I", raw)[0] if len(raw) >= 4 else 0
+
+    def active_window_class(self) -> str:
+        """"instance|class" of the focused window."""
+        win = self.active_window()
         if not win:
             return ""
         parts = [p.decode(errors="replace") for p in self.get_property(win, "WM_CLASS", 31).split(b"\0") if p]
@@ -358,6 +361,9 @@ class X11Capture(KeyCapture):
         self._hot_mods = 0
         self._hot_down = False
         self._watch = threading.Event()  # set while grabbed: the watchdog thread only runs then
+        self._last_input = time.monotonic()  # last key or pointer movement while grabbed
+        self._pointer_at = (0, 0)
+        self._active = 0  # the window that gets the emoji: the focused one when the picker opened
         self._shortcut = ""
         self._remap = QTimer(self, singleShot=True, interval=300, timeout=self._layout_changed)
         self._map_conn: XConn | None = None
@@ -502,7 +508,7 @@ class X11Capture(KeyCapture):
             self._xkb.reset()  # layout and lock keys as they are now
         except OSError as exc:
             log("xkb reset failed:", exc)
-        self._beat = time.monotonic()
+        self._beat = self._last_input = time.monotonic()
         self._heartbeat.start()
         self._watch.set()
         if not self._paused:
@@ -561,17 +567,33 @@ class X11Capture(KeyCapture):
         self._watch_pointer = on
         if on and self.available:
             self._buttons = self.conn.pointer()[2] & BUTTONS_MASK
+            self._active = 0
             self._pointer_timer.start()
         else:
             self._pointer_timer.stop()
 
     def _poll_pointer(self) -> None:
-        _x, _y, mask = self.conn.pointer()
+        x, y, mask = self.conn.pointer()
+        if (x, y) != self._pointer_at:
+            self._pointer_at = (x, y)
+            self._last_input = time.monotonic()
         pressed = mask & BUTTONS_MASK & ~self._buttons
         self._buttons = mask & BUTTONS_MASK
         if pressed:
             self._click_at = time.monotonic()
             self._outside_check.start()
+        self._check_active()
+
+    def _check_active(self) -> None:
+        """Another window took the focus (a chat that pops up): the emoji would be written there."""
+        active = self.conn.active_window()
+        if not active or active == self._active or active in {
+                int(w.internalWinId() or 0) for w in QApplication.topLevelWidgets()}:
+            return
+        before, self._active = self._active, active
+        if before and self._grabbed:
+            log("another window took the focus")
+            self.outside_click.emit()
 
     def _check_outside(self) -> None:
         if self._own_press >= self._click_at - 0.15:
@@ -601,6 +623,7 @@ class X11Capture(KeyCapture):
                             self._send(event)
                     continue
             if self._grabbed:
+                self._last_input = time.monotonic()
                 if kind == KEY_PRESS and code - 8 in self._down:
                     event = self._xkb.event(code - 8, True, autorepeat=True)  # detectable autorepeat
                     if event is not None:
@@ -621,6 +644,13 @@ class X11Capture(KeyCapture):
         return False
 
     # -- safety -----------------------------------------------------------------------
+
+    def _tick(self) -> None:
+        super()._tick()
+        if self._grabbed and time.monotonic() - self._last_input > IDLE_RELEASE_S:
+            # A screen locker can't take the keyboard from us: the screen would stay unlocked.
+            log("nobody at the keyboard: giving it back")
+            self.outside_click.emit()
 
     def _watchdog(self) -> None:
         """If the UI hangs while holding the keyboard, give it back (runs in a thread, only while grabbed)."""

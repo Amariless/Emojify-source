@@ -194,8 +194,8 @@ class _Reader:
         raise TypeError(f"bad signature {sig!r}")
 
 
-def _address() -> tuple[int, Any]:
-    addr = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
+def _address(addr: str = "") -> tuple[int, Any]:
+    addr = addr or os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
     if not addr:
         runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         addr = f"unix:path={runtime}/bus"
@@ -223,10 +223,10 @@ class Message:
 
 
 class Bus:
-    """One connection to the session bus. Signal handlers run on the reader thread."""
+    """One connection to the session bus (or to `address`). Signal handlers run on the reader thread."""
 
-    def __init__(self, timeout: float = 5) -> None:
-        family, where = _address()
+    def __init__(self, timeout: float = 5, address: str = "") -> None:
+        family, where = _address(address)
         self.sock = socket.socket(family, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
         self.sock.settimeout(timeout)
         self.sock.connect(where)
@@ -401,6 +401,28 @@ def session() -> Bus:
         if _session is None or _session.closed:
             _session = Bus()
         return _session
+
+
+def watch_lock(locked: Callable[[], None]) -> None:
+    """locked() (from a D-Bus thread) when the screen locks, someone asks to lock it, or the computer sleeps."""
+    def screensaver(msg: Message) -> None:  # org.freedesktop, org.gnome, org.cinnamon, org.xfce, org.mate...
+        if msg.interface.endswith("ScreenSaver") and msg.body == [True]:
+            locked()
+
+    def sleep(msg: Message) -> None:
+        if msg.body == [True]:
+            locked()
+
+    try:
+        session().subscribe(screensaver, member="ActiveChanged")
+    except (OSError, DBusError, TimeoutError) as exc:
+        log("cannot follow the screen lock:", exc)
+    try:
+        system = Bus(address=os.environ.get("DBUS_SYSTEM_BUS_ADDRESS") or "unix:path=/run/dbus/system_bus_socket")
+        system.subscribe(sleep, interface="org.freedesktop.login1.Manager", member="PrepareForSleep")
+        system.subscribe(lambda _msg: locked(), interface="org.freedesktop.login1.Session", member="Lock")
+    except (OSError, DBusError, TimeoutError) as exc:
+        log("cannot follow logind:", exc)
 
 
 def notify(app: str, icon: str, summary: str, body: str, timeout_ms: int = 4000) -> bool:

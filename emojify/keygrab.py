@@ -304,6 +304,21 @@ class KeyCapture(QObject):
             self._notifiers[dev.fd] = n
         self._scanned = time.monotonic()
 
+    def _drop(self, dev) -> None:
+        """Unplugged, or a Bluetooth keyboard gone to sleep: its descriptor is always "ready" and would spin."""
+        n = self._notifiers.pop(dev.fd, None)
+        if n is not None:
+            n.setEnabled(False)
+            n.deleteLater()
+        self._touch.pop(dev.fd, None)
+        self._keyboards = [d for d in self._keyboards if d is not dev]
+        self._pointers = [d for d in self._pointers if d is not dev]
+        dev.close()
+        self._repeat.stop()  # the key it was repeating will never be released
+        self._scanned = -1e9  # look for it again when the picker opens
+        if not self._keyboards:
+            self.stop()
+
     def _enable(self, devices: list, on: bool) -> None:
         for d in devices:
             n = self._notifiers.get(d.fd)
@@ -418,7 +433,11 @@ class KeyCapture(QObject):
     def _read(self, dev) -> None:
         try:
             events = dev.read()
-        except OSError:
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as exc:
+            log("input device gone:", dev.name, exc)
+            self._drop(dev)
             return
         if dev in self._pointers:
             self._pointer_events(dev, events)

@@ -240,6 +240,58 @@ def test_slow_clipboard_owner_is_waited_for(app):
 # -- keyboard ----------------------------------------------------------------------------------------
 
 
+class GoneKeyboard:
+    """A device whose keyboard was unplugged: its descriptor is always readable and every read fails."""
+
+    name = "kbd"
+
+    def __init__(self):
+        self.fd, w = os.pipe()
+        os.close(w)
+        self.reads = 0
+
+    def read(self):
+        self.reads += 1
+        raise OSError(19, "No such device")
+
+    def grab(self):
+        pass
+
+    ungrab = grab
+
+    def leds(self):
+        return set()
+
+    pressed = leds
+
+    def close(self):
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+
+
+@linux_only
+def test_unplugged_keyboard_does_not_spin(app, monkeypatch):
+    from emojify import keygrab
+
+    monkeypatch.setattr(keygrab.ev_, "list_devices", lambda: [])
+    monkeypatch.setattr(keygrab, "_kconfig", lambda *_a: "")
+    monkeypatch.setattr(keygrab, "current_layout", lambda: 0)
+    cap = keygrab.KeyCapture(lambda: None)
+    dev = GoneKeyboard()
+    n = QSocketNotifier(dev.fd, QSocketNotifier.Type.Read, cap)
+    n.setEnabled(False)
+    n.activated.connect(lambda *_a: cap._read(dev))
+    cap._keyboards, cap._notifiers = [dev], {dev.fd: n}
+    cap.available, cap._scanned = True, time.monotonic()
+    cap.start()
+    assert cap.grabbed
+    spin(60)
+    assert dev.reads == 1
+    assert not cap.grabbed and dev.fd == -1
+    assert time.monotonic() - cap._scanned > 30  # looked for again the next time
+
+
 @linux_only
 def test_plasma_layout_change_is_noticed(tmp_path, monkeypatch):
     from emojify import keygrab
@@ -283,6 +335,119 @@ def test_x11_shortcut_follows_the_layout(monkeypatch, app):
         assert grabbed == [[60], [26]] and cap._hot_codes == [26]
     finally:
         cap.conn = cap._map_conn = None
+
+
+@linux_only
+def test_x11_gives_the_keyboard_back_when_nobody_is_there(monkeypatch, app):
+    """No screen locker can start while we hold the keyboard."""
+    from emojify import x11
+
+    monkeypatch.delenv("DISPLAY", raising=False)
+    cap = x11.X11Capture(lambda: None)
+    left = []
+    cap.outside_click.connect(lambda: left.append(1))
+    cap._grabbed, cap._last_input = True, time.monotonic()
+    cap._tick()
+    assert left == []
+    cap._last_input -= x11.IDLE_RELEASE_S + 1
+    cap._tick()
+    assert left == [1]
+    cap._grabbed = False
+
+
+@linux_only
+def test_x11_closes_when_another_window_takes_the_focus(monkeypatch, app):
+    """The emoji was written in whatever window popped up while the picker was open."""
+    from emojify import x11
+
+    monkeypatch.delenv("DISPLAY", raising=False)
+    cap = x11.X11Capture(lambda: None)
+    left, active = [], [0]
+    cap.outside_click.connect(lambda: left.append(1))
+    cap.conn, cap._grabbed = SimpleNamespace(pointer=lambda: (5, 5, 0), active_window=lambda: active[0]), True
+    try:
+        for active[0] in (0, 70, 70, 0, 70):  # the chat; 0: the window manager is busy
+            cap._poll_pointer()
+        assert left == []
+        active[0] = 80
+        cap._poll_pointer()
+        cap._poll_pointer()
+        assert left == [1]
+    finally:
+        cap.conn, cap._grabbed = None, False
+
+
+@pytest.mark.skipif(not os.environ.get("DBUS_SESSION_BUS_ADDRESS"), reason="needs a session bus")
+@linux_only
+def test_screen_lock_and_sleep_are_noticed(monkeypatch):
+    from emojify import dbusmini
+
+    monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    locked = []
+    dbusmini.watch_lock(lambda: locked.append(1))
+    desktop_bus = dbusmini.Bus()
+    try:
+        for path, iface, member, args in (
+            ("/org/xfce/ScreenSaver", "org.xfce.ScreenSaver", "ActiveChanged", ("b", True)),
+            ("/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PrepareForSleep", ("b", True)),
+            ("/org/freedesktop/login1/session/_31", "org.freedesktop.login1.Session", "Lock", ()),
+            ("/ScreenSaver", "org.freedesktop.ScreenSaver", "ActiveChanged", ("b", False)),  # unlocked
+            ("/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PrepareForSleep", ("b", False)),  # awake
+        ):
+            desktop_bus.emit(path, iface, member, *args)
+        end = time.monotonic() + 3
+        while len(locked) < 3 and time.monotonic() < end:
+            time.sleep(0.02)
+        time.sleep(0.1)
+        assert len(locked) == 3
+    finally:
+        desktop_bus.close()
+
+
+@linux_only
+def test_portal_that_stops_answering_does_not_leave_ctrl_down(monkeypatch):
+    from emojify import portal
+
+    sent = []
+
+    class Bus:
+        def call(self, _dest, path, _iface, method, _sig="", *args, timeout=0):
+            sent.append((method, *args[2:]) if method.startswith("Notify") else (method, path))
+            if args[2:] == (portal.KEYSYMS.get(47, 47), 1):
+                raise TimeoutError("no answer")
+            return []
+
+    monkeypatch.setattr(portal.dbusmini, "session", lambda: Bus())
+    kb = portal.PortalKeyboard()
+    kb._session = "/session"
+    with pytest.raises(OSError):
+        kb.combo(29, 47)
+    end = time.monotonic() + 2
+    while ("Close", "/session") not in sent and time.monotonic() < end:
+        time.sleep(0.01)
+    ups = [s[1] for s in sent if s[0].startswith("Notify") and s[2] == 0]
+    assert portal.KEYSYMS.get(29, 29) in ups and sent[-1] == ("Close", "/session")
+    assert not kb.available()
+
+
+def test_picker_does_not_stay_open_off_screen(monkeypatch):
+    """The laptop is unplugged from its big monitor with the picker open."""
+    from PySide6.QtCore import QRect
+
+    from emojify import app as appmod
+
+    monkeypatch.setattr(appmod, "desk", SimpleNamespace(places_window=True))
+    closed = []
+    picker = SimpleNamespace(isVisible=lambda: True, dismiss=lambda: closed.append(1),
+                             frameGeometry=lambda: QRect(752, 273, 484, 505))
+    screen = [QRect(0, 0, 1366, 800)]
+    fake = SimpleNamespace(picker=picker, qapp=SimpleNamespace(
+        screens=lambda: [SimpleNamespace(geometry=lambda: screen[0])]))
+    appmod.EmojifyApp._screens_changed(fake)
+    assert closed == []
+    screen[0] = QRect(0, 0, 800, 600)
+    appmod.EmojifyApp._screens_changed(fake)
+    assert closed == [1]
 
 
 # -- the user's own shortcuts and rules ------------------------------------------------------------------
