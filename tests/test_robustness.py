@@ -86,3 +86,152 @@ def test_symlinked_config_stays_a_symlink(tmp_path):
     cfg.window.columns = 11
     config.save(cfg, link)
     assert link.is_symlink() and config.load(real).window.columns == 11
+
+
+# -- clipboard ---------------------------------------------------------------------------------------
+
+
+class FakeClipboard(QObject):
+    """data-control as the compositor behaves: one owner, a signal for every change."""
+
+    selection_changed = Signal()
+    available = True
+
+    def __init__(self, content):
+        super().__init__()
+        self.content = {"text/plain": content}
+        self.own_selection = False
+        self._taken = None
+
+    def set(self, data, on_send=None, settle_ms=0, on_taken=None):
+        self.content, self._taken, self.own_selection = dict(data), on_taken, True
+        self.on_send = on_send
+        self.selection_changed.emit()
+        return True
+
+    def clear(self):
+        self.content = {}
+
+    def snapshot(self, done):
+        data = dict(self.content)
+        QTimer.singleShot(5, lambda: done(data))
+
+    def copied_elsewhere(self, content):
+        taken, self._taken, self.own_selection = self._taken, None, False
+        self.content = {"text/plain": content}
+        if taken:
+            taken()
+        self.selection_changed.emit()
+
+
+def _inserter(dc, reads=True):
+    from emojify import insert
+
+    def combo(*_codes):
+        if reads:
+            QTimer.singleShot(1, lambda: dc.on_send("text/plain"))
+
+    ins = insert.Inserter(config.Config(), clip=dc)
+    ins.keyboard = SimpleNamespace(available=lambda: True, combo=combo)
+    ins.READ_TIMEOUT_MS = 120
+    return ins
+
+
+@linux_only
+def test_what_was_copied_after_opening_the_picker_comes_back(app):
+    dc = FakeClipboard(b"old")
+    ins = _inserter(dc)
+    ins.snapshot()
+    spin(20)
+    dc.copied_elsewhere(b"new")
+    ins.insert("😀", "", focused=True)
+    spin(300)
+    assert dc.content == {"text/plain": b"new"}
+
+
+@linux_only
+@pytest.mark.parametrize("reads", [True, False])
+def test_what_is_copied_during_a_paste_stays(app, reads):
+    dc = FakeClipboard(b"old")
+    ins = _inserter(dc, reads)
+    ins.snapshot()
+    spin(20)
+    ins.insert("😀", "", focused=True)
+    spin(20)
+    dc.copied_elsewhere(b"new")
+    spin(400)
+    assert dc.content == {"text/plain": b"new"} and not dc.own_selection
+
+
+@linux_only
+def test_clipboard_keeper_still_gives_the_old_clipboard_back(app):
+    dc = FakeClipboard(b"old")
+    ins = _inserter(dc)
+    ins.snapshot()
+    spin(20)
+    ins.insert("😀", "", focused=True)
+    dc.copied_elsewhere("😀".encode())  # wl-clip-persist owns our emoji now
+    spin(400)
+    assert dc.content == {"text/plain": b"old"}
+
+
+@linux_only
+def test_qt_clipboard_keeps_new_copies_and_password_marks(app, monkeypatch):
+    from emojify import insert
+
+    cb = QApplication.clipboard()
+
+    def copy(text, secret=False):
+        md = QMimeData()
+        md.setText(text)
+        if secret:
+            md.setData(insert.KLIPPER_HINT, b"secret")
+        cb.setMimeData(md)
+
+    kb = SimpleNamespace(available=lambda: True,
+                         combo=lambda *_c: QTimer.singleShot(1, lambda: cb.mimeData().data("text/plain")))
+    ins = insert.Inserter(config.Config(), keyboard=kb)
+    copy("contraseña", secret=True)
+    ins.snapshot()
+    ins.insert("😀", "", focused=True)
+    spin(300)
+    assert cb.text() == "contraseña"
+    assert cb.mimeData().hasFormat(insert.KLIPPER_HINT)  # or it ends up in the clipboard history
+
+    copy("old")
+    ins.snapshot()
+    copy("new")
+    ins.insert("😀", "", focused=True)
+    spin(300)
+    assert cb.text() == "new"
+    ins.snapshot()
+    ins.insert("😀", "", focused=True)
+    copy("newer")
+    spin(400)
+    assert cb.text() == "newer"
+    cb.clear()  # Qt would destroy our data after Python is gone
+
+
+@linux_only
+def test_slow_clipboard_owner_is_waited_for(app):
+    """An app that needs more than a second to hand over its clipboard lost it."""
+    from emojify import wlclip
+
+    dc = wlclip.DataControl.__new__(wlclip.DataControl)
+    QObject.__init__(dc)
+    dc._snapshot_ready.connect(lambda cb, data: cb(data))
+    dc.selection, dc.own_selection, dc._current, dc.sock = 7, False, None, object()
+    dc._offers = {7: ["text/plain"]}
+
+    def slow(_obj, _op, _payload=b"", fd=None):
+        fd = os.dup(fd)
+        threading.Timer(1.3, lambda: (os.write(fd, b"LENTO"), os.close(fd))).start()
+
+    dc._send = slow
+    got = []
+    dc.snapshot(got.append)
+    end = time.monotonic() + 4
+    while not got and time.monotonic() < end:
+        spin(50)
+    assert got == [{"text/plain": b"LENTO"}]
+    dc.sock = None

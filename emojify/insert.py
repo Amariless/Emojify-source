@@ -20,6 +20,7 @@ import fcntl
 import os
 import socket
 import struct
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -187,17 +188,9 @@ def _copy_mime(md: QMimeData | None) -> QMimeData | None:
     if md is None or not md.formats():
         return None
     copy = QMimeData()
-    for fmt in md.formats():
-        if fmt == KLIPPER_HINT:
-            continue
+    for fmt in md.formats():  # KLIPPER_HINT too: a password put back must stay out of the history
         copy.setData(fmt, md.data(fmt))
     return copy
-
-
-def set_clipboard_text(text: str) -> None:
-    md = QMimeData()
-    md.setText(text)
-    QGuiApplication.clipboard().setMimeData(md)
 
 
 class Inserter(QObject):
@@ -243,6 +236,11 @@ class Inserter(QObject):
         self._saved: QMimeData | dict[str, bytes] | None = None
         self._copied = False  # _saved holds what the user copied in the picker, not a snapshot
         self._snapshotting = False
+        self._snapshot_no = 0  # a snapshot that arrives with an older number is out of date
+        self._offer_no = 0  # emojis put on the clipboard so far
+        self._checking = 0  # reads of what another program put on the clipboard during a paste
+        self._theirs = False  # the clipboard holds what the user copied elsewhere during the paste: leave it
+        self._setting = False  # we are changing Qt's clipboard ourselves
         self._focused = False
         self._keys_sent = False
         self._taken = False
@@ -250,6 +248,10 @@ class Inserter(QObject):
         self._activation_timer = QTimer(self, singleShot=True, timeout=lambda: self._paste(None))
         self._read_timer = QTimer(self, singleShot=True, timeout=self._read_timeout)
         self._restore_timer = QTimer(self, singleShot=True, timeout=self._restore)
+        if self.dc is not None:
+            self.dc.selection_changed.connect(self._dc_changed)
+        else:
+            QGuiApplication.clipboard().dataChanged.connect(self._qt_changed)
 
     @property
     def busy(self) -> bool:
@@ -266,20 +268,70 @@ class Inserter(QObject):
         self._copied = False  # a new snapshot: whatever is on the clipboard now is what goes back
         if self.dc is not None:
             self._snapshotting = True
-            self.dc.snapshot(self._got_snapshot)
+            self._snapshot_no += 1
+            self.dc.snapshot(lambda data, no=self._snapshot_no: self._got_snapshot(data, no))
         else:
             self._saved = _copy_mime(QGuiApplication.clipboard().mimeData())
             log("clipboard snapshot", len(self._saved.formats()) if self._saved else 0, "formats")
 
-    def _got_snapshot(self, data: dict[str, bytes]) -> None:
+    def _got_snapshot(self, data: dict[str, bytes], no: int) -> None:
+        if no != self._snapshot_no:
+            return
         self._snapshotting = False
         if self._copied:
             return  # the user copied something meanwhile: that is what goes back
         self._saved = data
         log("clipboard snapshot", len(data), "formats")
 
+    def _dc_changed(self) -> None:
+        if not self.dc.own_selection:
+            self._changed_by_others()
+
+    def _qt_changed(self) -> None:
+        # Wayland also reports our own changes, a moment later.
+        if not self._setting and not QGuiApplication.clipboard().ownsClipboard():
+            self._changed_by_others()
+
+    def _changed_by_others(self) -> None:
+        """Another program changed the clipboard: what the user copies last is what must stay there."""
+        if self._state == self.IDLE:
+            self._saved = None  # remembered when the picker opened; insert() reads the new content
+            self._copied = False
+            self._snapshotting = False
+            self._snapshot_no += 1
+            return
+        self._checking += 1
+        done = partial(self._got_others, self._text, self._offer_no)
+        if self.dc is not None:
+            self.dc.snapshot(done)
+        else:
+            self._on_taken()
+            QTimer.singleShot(0, lambda: done(_copy_mime(QGuiApplication.clipboard().mimeData())))
+
+    def _got_others(self, emoji: str, offer_no: int, data: QMimeData | dict[str, bytes] | None) -> None:
+        self._checking -= 1
+        if isinstance(data, dict):
+            texts = [data[fmt] for fmt in TEXT_FORMATS if fmt in data]
+        else:
+            texts = [data.text().encode()] if data is not None and data.hasText() else []
+        if not data or emoji.encode() in texts:
+            return  # emptied, or a clipboard keeper that now serves our emoji: the user copied nothing
+        log("the user copied something during the paste")
+        self._saved = data
+        self._copied = True
+        self._theirs = offer_no == self._offer_no
+
+    def _set_qt(self, md: QMimeData) -> None:
+        self._setting = True
+        try:
+            QGuiApplication.clipboard().setMimeData(md)
+        finally:
+            self._setting = False
+
     def _offer(self, text: str) -> None:
         self._text = text
+        self._offer_no += 1
+        self._theirs = False
         self._keys_sent = False
         self._taken = False
         if self.dc is not None:
@@ -288,7 +340,7 @@ class Inserter(QObject):
             data[KLIPPER_HINT] = b"secret"
             if self.dc.set(data, self._on_send, settle_ms=self.SETTLE_MS, on_taken=self._on_taken):
                 return
-        QGuiApplication.clipboard().setMimeData(_EmojiMime(text, self._on_read, secret=True))
+        self._set_qt(_EmojiMime(text, self._on_read, secret=True))
 
     def _on_send(self, mime: str) -> None:
         log("clipboard read:", mime, "after keys" if self._keys_sent else "before keys")
@@ -321,7 +373,9 @@ class Inserter(QObject):
         """Plain copy (it shows up in Klipper's history)."""
         if self.dc is not None and self.dc.set({fmt: text.encode() for fmt in TEXT_FORMATS}):
             return
-        set_clipboard_text(text)
+        md = QMimeData()
+        md.setText(text)
+        self._set_qt(md)
 
     @property
     def _keep(self) -> bool:
@@ -448,12 +502,16 @@ class Inserter(QObject):
     def _restore(self) -> None:
         if self._state != self.RESTORE:
             return
-        if self._snapshotting:
+        if self._snapshotting or self._checking:
             self._restore_timer.start(50)  # the user's clipboard is still being read
             return
         self._state = self.IDLE
         saved, self._saved = self._saved, None
         self._copied = False
+        if self._theirs:
+            log("clipboard left as the user has it")
+            self.finished.emit(True, "")
+            return
         log("restore clipboard", "keep emoji" if self._keep else
             f"{len(saved) if isinstance(saved, dict) else len(saved.formats())} formats" if saved is not None
             else "nothing saved")
@@ -466,7 +524,7 @@ class Inserter(QObject):
             else:
                 self.dc.clear()  # it was empty
         elif saved is not None:
-            QGuiApplication.clipboard().setMimeData(saved)
+            self._set_qt(saved)
         self.finished.emit(True, "")
 
     def _read_timeout(self) -> None:

@@ -24,7 +24,7 @@ MANAGERS = ("ext_data_control_manager_v1", "zwlr_data_control_manager_v1")  # sa
 # application/x-kde-onlyReplaceEmpty: Klipper's marker; KWin ignores a source offering it when the clipboard isn't empty
 SKIP_TYPES = {"TARGETS", "MULTIPLE", "TIMESTAMP", "SAVE_TARGETS", "DELETE", "application/x-kde-onlyReplaceEmpty"}
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
-SNAPSHOT_TIMEOUT_S = 1.0
+SNAPSHOT_TIMEOUT_S = 5.0  # a big image, an app over the network or in swap: giving up loses what the user had
 
 # Opcodes (identical in both data-control flavours)
 DISPLAY_SYNC, DISPLAY_GET_REGISTRY = 0, 1

@@ -52,6 +52,7 @@ def test_paste_served_by_clipboard_keeper():
     class Keeper:
         available = True
         sets: list[dict[str, bytes]] = []
+        selection_changed = SimpleNamespace(connect=lambda slot: None)
 
         def set(self, data, on_send=None, settle_ms=0, on_taken=None):
             self.sets.append(data)
