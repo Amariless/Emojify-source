@@ -101,9 +101,12 @@ RULE_KEYS = {
 }
 
 
-def _rules_list() -> list[str]:
+def _rules_list() -> list[str] | None:
+    """The order of the user's window rules, None if it can't be read: writing it back would drop them."""
     # KWin 6 keeps the rule order in [General] Order (Plasma 5 used rules/count).
-    raw = _run("kreadconfig6", "--file", "kwinrulesrc", "--group", "General", "--key", "Order") or ""
+    raw = _run("kreadconfig6", "--file", "kwinrulesrc", "--group", "General", "--key", "Order")
+    if raw is None:
+        return None
     return [r for r in raw.strip().split(",") if r]
 
 
@@ -121,14 +124,16 @@ def install_focus_rule() -> bool:
             _run("kwriteconfig6", "--file", "kwinrulesrc", "--group", RULE_GROUP, "--key", key, value)
             changed = True
     rules = _rules_list()
-    if RULE_GROUP not in rules:
+    if rules is not None and RULE_GROUP not in rules:
         _set_rules_list(rules + [RULE_GROUP])
         changed = True
     return changed
 
 
 def uninstall_focus_rule() -> None:
-    _set_rules_list([r for r in _rules_list() if r != RULE_GROUP])
+    rules = _rules_list()
+    if rules is not None:
+        _set_rules_list([r for r in rules if r != RULE_GROUP])
     for key in RULE_KEYS:
         _run("kwriteconfig6", "--file", "kwinrulesrc", "--group", RULE_GROUP, "--key", key, "--delete")
 
@@ -180,8 +185,10 @@ def free_shortcut(sequence: str) -> list[str]:
         owner = shortcut_owner(code)
         if len(owner) < 4 or owner[:2] == SHORTCUT_ID[:2]:
             continue
-        current = _parse_ints(_dbus("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel.shortcut",
-                                    _strings(owner)))
+        reply = _dbus("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel.shortcut", _strings(owner))
+        if reply is None:
+            continue  # its other keys are unknown: leave the action alone rather than drop them
+        current = _parse_ints(reply)
         remaining = [c for c in current if c != code and c != 0]
         _set_foreign(owner, remaining)
         rest = ", ".join(key_text(c) for c in remaining) or _("sin atajo")

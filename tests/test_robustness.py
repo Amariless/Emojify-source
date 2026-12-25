@@ -235,3 +235,45 @@ def test_slow_clipboard_owner_is_waited_for(app):
         spin(50)
     assert got == [{"text/plain": b"LENTO"}]
     dc.sock = None
+
+
+# -- the user's own shortcuts and rules ------------------------------------------------------------------
+
+
+@linux_only
+def test_gnome_shortcut_list_is_not_rewritten_blindly(monkeypatch):
+    from emojify import wayland
+
+    sets = []
+
+    def gs(*args):
+        if args[0] == "set":
+            sets.append(args)
+        return None if args[-1] == "custom-keybindings" and args[0] == "get" else ""
+
+    g = wayland.GnomeDesktop()
+    monkeypatch.setattr(wayland.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(g, "_gs", gs)
+    g._register("Meta+.", "emojify")
+    g.unsetup()
+    assert not [s for s in sets if "custom-keybindings" in s]
+
+
+@linux_only
+def test_kwin_rules_and_other_shortcuts_are_not_rewritten_blindly(monkeypatch):
+    from emojify import kde
+
+    ran, calls = [], []
+    monkeypatch.setattr(kde, "_run", lambda *cmd, **_k: ran.append(cmd) or (None if cmd[0] == "kreadconfig6" else ""))
+    kde.install_focus_rule()
+    assert not [c for c in ran if c[0] == "kwriteconfig6" and "Order" in c]
+
+    def dbus(_dest, _path, method, *args):
+        calls.append(method.rsplit(".", 1)[-1])
+        if method.endswith(".action"):
+            return 'string "x.desktop"\n string "open"\n string "X"\n string "Abrir X"'
+        return None  # kglobalaccel stopped answering
+
+    monkeypatch.setattr(kde, "_dbus", dbus)
+    kde.free_shortcut("Meta+.")
+    assert calls and not [c for c in calls if c.startswith("set")]

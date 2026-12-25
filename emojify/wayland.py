@@ -385,9 +385,10 @@ class GnomeDesktop(WaylandDesktop):
     def _gs(self, *args: str) -> str | None:
         return run("gsettings", *args)
 
-    def _custom_list(self) -> list[str]:
-        raw = self._gs("get", GNOME_MEDIA_KEYS, "custom-keybindings") or ""
-        return re.findall(r"'([^']+)'", raw)
+    def _custom_list(self) -> list[str] | None:
+        """The user's custom shortcuts, None if GNOME didn't answer: writing the list back would drop them."""
+        raw = self._gs("get", GNOME_MEDIA_KEYS, "custom-keybindings")
+        return None if raw is None else re.findall(r"'([^']+)'", raw)
 
     def shortcut_conflict(self, sequence: str) -> str:
         want = _norm_accel(gtk_accel(sequence))
@@ -398,7 +399,7 @@ class GnomeDesktop(WaylandDesktop):
                 parts = line.split(" ", 2)
                 if len(parts) == 3 and any(_norm_accel(a) == want for a in re.findall(r"'([^']*)'", parts[2])):
                     return f"{parts[1]} ({schema.rsplit('.', 1)[-1]})"
-        for path in self._custom_list():
+        for path in self._custom_list() or []:
             if path == GNOME_CUSTOM_PATH:
                 continue
             schema = f"{GNOME_MEDIA_KEYS}.custom-keybinding:{path}"
@@ -420,6 +421,8 @@ class GnomeDesktop(WaylandDesktop):
             self._gs("set", schema, "binding", "''")
             return conflict
         paths = self._custom_list()
+        if paths is None:
+            return None
         if GNOME_CUSTOM_PATH not in paths:
             self._gs("set", GNOME_MEDIA_KEYS, "custom-keybindings", str(paths + [GNOME_CUSTOM_PATH]))
         self._gs("set", schema, "name", "'Emojify'")
@@ -445,8 +448,10 @@ class GnomeDesktop(WaylandDesktop):
         return _("Emojify crea un atajo personalizado en Configuración → Teclado → Atajos que ejecuta: {cmd}").format(cmd="emojify")
 
     def unsetup(self) -> str:
-        paths = [p for p in self._custom_list() if p != GNOME_CUSTOM_PATH]
-        self._gs("set", GNOME_MEDIA_KEYS, "custom-keybindings", str(paths) if paths else "@as []")
+        current = self._custom_list()
+        if current is not None:
+            paths = [p for p in current if p != GNOME_CUSTOM_PATH]
+            self._gs("set", GNOME_MEDIA_KEYS, "custom-keybindings", str(paths) if paths else "@as []")
         for key in ("name", "command", "binding"):
             self._gs("reset", f"{GNOME_MEDIA_KEYS}.custom-keybinding:{GNOME_CUSTOM_PATH}", key)
         return "Atajo de GNOME eliminado."
