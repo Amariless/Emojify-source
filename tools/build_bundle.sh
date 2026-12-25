@@ -8,7 +8,7 @@
 #
 # Needs uv, binutils, patchelf and the libraries Qt's X11 plugin links to, so PyInstaller can collect the small xcb
 # helpers (Debian/Ubuntu: libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0
-# libxcb-util1 libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3).
+# libxcb-util1 libxcb-shape0 libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -80,6 +80,11 @@ cd "$ROOT"
 find "$OUT" -path '*plugins/platforms/libqwayland-generic.so' | grep -q . || { echo "no Wayland plugin" >&2; exit 1; }
 find "$OUT" -path '*plugins/platforms/libqxcb.so' | grep -q . || { echo "no X11 plugin" >&2; exit 1; }
 [ -e "$OUT/_internal/PySide6/Qt/lib/libxcb-cursor.so.0" ] || { echo "libxcb-cursor.so.0 missing next to Qt" >&2; exit 1; }
+# Every xcb helper Qt's X11 plugin asks for must be in the bundle (libxcb.so.1 itself is a dependency).
+missing=$(find "$OUT/_internal/PySide6/Qt/lib" "$OUT/_internal/PySide6/Qt/plugins/platforms" -name '*xcb*.so*' -exec objdump -p {} + \
+    | awk '$1 == "NEEDED" && $2 ~ /^libxcb-/ { print $2 }' | sort -u \
+    | while read -r lib; do [ -e "$OUT/_internal/PySide6/Qt/lib/$lib" ] || echo "$lib"; done)
+[ -z "$missing" ] || { echo "missing next to Qt:" $missing >&2; exit 1; }
 need=$(find "$OUT" -type f \( -name '*.so*' -o -name emojify \) -exec objdump -T {} + 2>/dev/null \
     | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/GLIBC_//' | sort -Vu | tail -1)
 echo "bundle: $(du -sh "$OUT" | cut -f1), needs glibc $need"

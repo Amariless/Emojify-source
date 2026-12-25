@@ -53,7 +53,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: Amariless <179225926+Amariless@users.noreply.github.com>
 Installed-Size: $size
-Depends: libc6 (>= 2.28), libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libfreetype6, libdbus-1-3, libegl1, libgl1, libglib2.0-0 | libglib2.0-0t64, libx11-6, libx11-xcb1, libxcb1, libstdc++6, libgcc-s1 | libgcc1, zlib1g, libzstd1
+Depends: libc6 (>= 2.28), libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libfreetype6, libdbus-1-3, dbus-bin | dbus, libegl1, libgl1, libglib2.0-0 | libglib2.0-0t64, libx11-6, libx11-xcb1, libxcb1, libstdc++6, libgcc-s1 | libgcc1, zlib1g, libzstd1
 Recommends: libxtst6, libwayland-client0, libwayland-cursor0, libwayland-egl1
 Section: utils
 Priority: optional
@@ -89,6 +89,7 @@ BuildArch: x86_64
 # The bundled Qt and Python provide their own libraries: only the system ones are required, by soname,
 # so the same package installs on Fedora and openSUSE.
 AutoReqProv: no
+Requires: /usr/bin/dbus-send
 Requires: libxkbcommon.so.0()(64bit), libxkbcommon-x11.so.0()(64bit), libfontconfig.so.1()(64bit)
 Requires: libfreetype.so.6()(64bit), libdbus-1.so.3()(64bit), libEGL.so.1()(64bit), libGL.so.1()(64bit)
 Requires: libglib-2.0.so.0()(64bit), libX11.so.6()(64bit), libX11-xcb.so.1()(64bit), libxcb.so.1()(64bit)

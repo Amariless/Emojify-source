@@ -1,7 +1,9 @@
 # Changes
 
-## 1.3.1
+## 1.3.2
 
+- Linux on X11: a library was missing from the packages, so Emojify did not open on desktops without `libxcb-shape`.
+- openSUSE: the package now asks for `dbus-send`, and Emojify no longer closes at start without it.
 - Settings and the welcome window fit small and scaled screens; the welcome scrolls when it is too tall.
 
 ## 1.3.0

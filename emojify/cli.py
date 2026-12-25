@@ -19,10 +19,13 @@ def call_daemon(method: str, *args: str, start: bool = False) -> bool:
     cmd = ["dbus-send", "--session", "--print-reply", f"--dest={DBUS_SERVICE}", DBUS_PATH,
            f"{DBUS_INTERFACE}.{method}", *args]
     if not start:
-        probe = subprocess.run(
-            ["dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
-             "org.freedesktop.DBus.NameHasOwner", f"string:{DBUS_SERVICE}"],
-            capture_output=True, text=True)
+        try:
+            probe = subprocess.run(
+                ["dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+                 "org.freedesktop.DBus.NameHasOwner", f"string:{DBUS_SERVICE}"],
+                capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):  # no dbus-send on some minimal installs
+            return False
         if "boolean true" not in probe.stdout:
             return False
     try:
