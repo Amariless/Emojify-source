@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 1.3.3
 
 **Your data**
 - Damaged favorites or settings files (half written, a typo) are kept as `state.json.damaged` or
