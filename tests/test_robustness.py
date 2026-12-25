@@ -277,3 +277,51 @@ def test_kwin_rules_and_other_shortcuts_are_not_rewritten_blindly(monkeypatch):
     monkeypatch.setattr(kde, "_dbus", dbus)
     kde.free_shortcut("Meta+.")
     assert calls and not [c for c in calls if c.startswith("set")]
+
+
+# -- AppImage and updates ---------------------------------------------------------------------------------
+
+
+@linux_only
+def test_appimage_in_a_folder_with_spaces(tmp_path, monkeypatch):
+    from emojify import app as appmod
+    from emojify import desktop, wayland
+
+    monkeypatch.setenv("APPIMAGE", "/home/x/Mis apps/100%/Emojify.AppImage")
+    path = appmod.exec_path()
+    assert path == '"/home/x/Mis apps/100%/Emojify.AppImage"'
+    monkeypatch.setattr(desktop, "AUTOSTART_FILE", tmp_path / "autostart" / "emojify.desktop")
+    d = desktop.Desktop()
+    monkeypatch.setattr(d, "_systemd_unit_exists", lambda: False)
+    d.set_autostart(True, path)
+    assert 'Exec="/home/x/Mis apps/100%%/Emojify.AppImage" --daemon\n' in desktop.AUTOSTART_FILE.read_text()
+
+    sway, sent = wayland.SwayDesktop(), []
+    monkeypatch.setattr(wayland.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(sway, "_msg", lambda *a: sent.append(a) or "")
+    sway._register("Meta+.", path)
+    assert [a[-1] for a in sent if "bindsym" in a] == ["env " + path]
+    monkeypatch.setenv("APPIMAGE", "/opt/Emojify.AppImage")
+    assert appmod.exec_path() == "/opt/Emojify.AppImage"
+
+
+@linux_only
+def test_hyprland_knows_its_own_appimage(monkeypatch):
+    from emojify import wayland
+
+    h = wayland.HyprlandDesktop()
+    bind = {"modmask": 64, "key": "period", "dispatcher": "exec", "arg": "/opt/Emojify-1.3.2-x86_64.AppImage"}
+    monkeypatch.setattr(h, "_ctl", lambda *_a: json.dumps([bind]))
+    assert h.shortcut_conflict("Meta+.") == ""
+
+
+@linux_only
+def test_update_download_gets_more_time_than_a_check(app, monkeypatch):
+    from emojify import app as appmod
+
+    limits = []
+    monkeypatch.setattr(appmod.QTimer, "singleShot", lambda ms, *_a: limits.append(ms))
+    monkeypatch.setattr(appmod.QProcess, "start", lambda *_a: None)
+    for job in ("app-version", "app-update"):
+        appmod.EmojifyApp._network_job(None, job, lambda *_a: None)
+    assert limits[0] == 300_000 and limits[1] >= 1800_000

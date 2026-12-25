@@ -37,7 +37,7 @@ def exec_path() -> str:
         pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
         return f'"{pythonw if os.path.exists(pythonw) else sys.executable}" -m emojify'
     if os.environ.get("APPIMAGE"):
-        return os.environ["APPIMAGE"]  # the file the user runs (and that updates replace)
+        return desktop.quoted(os.environ["APPIMAGE"])  # the file the user runs (and that updates replace)
     launcher = shutil.which("emojify") or os.path.expanduser("~/.local/bin/emojify")
     if os.access(launcher, os.X_OK):
         return launcher  # picks the system's Python or the self-contained build at each start
@@ -613,7 +613,8 @@ class EmojifyApp(QObject):
 
         proc.finished.connect(finish)
         proc.errorOccurred.connect(lambda e: finish() if e == QProcess.ProcessError.FailedToStart else None)
-        QTimer.singleShot(300_000, proc, proc.kill)  # a stuck download must not block the next ones
+        # A stuck download must not block the next ones. A new version is 50 MB and asks for the password.
+        QTimer.singleShot(3600_000 if job == "app-update" else 300_000, proc, proc.kill)
         proc.start(sys.executable, args)
 
     def update_app(self, done) -> None:

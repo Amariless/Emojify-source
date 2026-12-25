@@ -489,7 +489,7 @@ class SwayDesktop(WaylandDesktop):
             key = flags_key.split()[-1]
             for var, value in variables.items():
                 key = key.replace(var, value)
-            if self._norm(key) == want and "emojify" not in command:
+            if self._norm(key) == want and "emojify" not in command.lower():
                 return command.strip()
         return ""
 
@@ -510,6 +510,8 @@ class SwayDesktop(WaylandDesktop):
         prev = getattr(self, "_bound", "")
         if prev and prev != combo:
             self._msg("--", "unbindsym", prev)
+        if exec_path.startswith('"'):
+            exec_path = "env " + exec_path  # sway drops the quotes of a command that is a single word
         result = self._msg("--", "bindsym", "--no-repeat", combo, "exec", exec_path)
         log("sway bindsym", combo, exec_path, "->", (result or "failed").strip())
         self._bound = combo
@@ -576,7 +578,7 @@ class HyprlandDesktop(WaylandDesktop):
         except ValueError:
             return ""
         for b in binds:
-            if b.get("modmask") == mask and str(b.get("key", "")).lower() == key.lower() and "emojify" not in str(b.get("arg", "")):
+            if b.get("modmask") == mask and str(b.get("key", "")).lower() == key.lower() and "emojify" not in str(b.get("arg", "")).lower():
                 return f"{b.get('dispatcher', '')} {b.get('arg', '')}".strip()
         return ""
 

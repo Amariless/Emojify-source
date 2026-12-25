@@ -20,6 +20,7 @@ Sway, Hyprland and other compositors), win.py (Windows).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -90,6 +91,14 @@ def pretty_name() -> str:
     names = desktop_names()
     name = next((known[n] for n in names if n in known), names[0].capitalize() if names else "Linux")
     return f"{name} ({'Wayland' if session_type() == 'wayland' else 'X11'})"
+
+
+def quoted(path: str) -> str:
+    """`path` ready for a command line: a shell, GNOME's shortcuts and the Exec key of .desktop files all
+    take double quotes. An AppImage may be in a folder with spaces."""
+    if re.fullmatch(r"[\w@+=:,./%-]+", path):
+        return path
+    return '"' + re.sub(r'(["\\$`])', r"\\\1", path) + '"'
 
 
 def run(*cmd: str, timeout: float = 5) -> str | None:
@@ -229,11 +238,10 @@ class Desktop:
         if self._systemd_unit_exists():
             run("systemctl", "--user", "disable", SERVICE_UNIT)  # would never start here
         if enabled:
-            AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
-            AUTOSTART_FILE.write_text(
+            paths.write_atomic(
+                AUTOSTART_FILE,
                 f"[Desktop Entry]\nType=Application\nName=Emojify\nIcon={ICON_NAME}\n"
-                f"Exec={exec_path} --daemon\nX-KDE-autostart-phase=2\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
-                encoding="utf-8",
+                f"Exec={exec_path.replace('%', '%%')} --daemon\nX-KDE-autostart-phase=2\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
             )
         else:
             AUTOSTART_FILE.unlink(missing_ok=True)
