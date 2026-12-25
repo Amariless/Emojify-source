@@ -140,6 +140,7 @@
  "Emojify está activo": "Emojify está ativo",
  "Emojify está listo": "O Emojify está pronto",
  "Emojify necesita esta regla solo en Plasma sobre Wayland, para pegar el emoji con su propio teclado virtual y leer el teclado mientras el selector está abierto, así el chat no pierde el foco.": "O Emojify só precisa desta regra no Plasma com Wayland, para colar o emoji com seu próprio teclado virtual e ler o teclado enquanto o seletor está aberto, assim o chat não perde o foco.",
+ "Emojify no puede guardar tus ajustes y favoritos": "O Emojify não consegue salvar suas configurações e favoritos",
  "Emojify no puede simular el teclado": "O Emojify não consegue simular o teclado",
  "Emojify usa ahora {key}": "O Emojify agora usa {key}",
  "Emojify {version} disponible": "Emojify {version} disponível",

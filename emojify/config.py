@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
@@ -126,13 +125,24 @@ def first_run(path: Path = paths.CONFIG_FILE) -> Config:
     return cfg
 
 
-def load(path: Path = paths.CONFIG_FILE) -> Config:
-    cfg = Config()
+def _read(path: Path) -> dict[str, Any] | None:
+    """The file's contents, {} without a file, None if it can't be read (a typo, half written...)."""
     try:
         with open(path, "rb") as fh:
-            data = tomllib.load(fh)
-    except (OSError, tomllib.TOMLDecodeError):
-        data = {}
+            return tomllib.load(fh)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):  # TOMLDecodeError and UnicodeDecodeError are ValueErrors
+        return None
+
+
+def readable(path: Path = paths.CONFIG_FILE) -> bool:
+    return _read(path) is not None
+
+
+def load(path: Path = paths.CONFIG_FILE) -> Config:
+    cfg = Config()
+    data = _read(path) or {}
     for f in fields(cfg):
         if isinstance(data.get(f.name), dict):
             _merge(getattr(cfg, f.name), data[f.name])
@@ -203,8 +213,7 @@ def dumps(cfg: Config) -> str:
     return "\n".join(lines)
 
 
-def save(cfg: Config, path: Path = paths.CONFIG_FILE) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(dumps(cfg), encoding="utf-8")
-    os.replace(tmp, path)
+def save(cfg: Config, path: Path = paths.CONFIG_FILE) -> bool:
+    if not readable(path):
+        paths.set_aside(path)  # edited by hand with a typo: keep the user's version
+    return paths.write_atomic(path, dumps(cfg))

@@ -118,6 +118,8 @@ class EmojifyApp(QObject):
     def __init__(self, qapp: QApplication) -> None:
         super().__init__()
         self.qapp = qapp
+        self._told: dict[str, float] = {}  # problems already notified, and when
+        paths.on_write_error = self._write_failed
         self.first_run = not paths.CONFIG_FILE.exists()  # shows the welcome window
         self.cfg = config.load() if not self.first_run else config.first_run()
         i18n.set_language(self.cfg.general.ui_language)
@@ -135,7 +137,6 @@ class EmojifyApp(QObject):
         self._update_done.connect(self._update_finished)
         self._app_update_done.connect(self._app_update_finished)
         self.latest_version = ""  # newest Emojify release seen online
-        self._told: dict[str, float] = {}  # insertion problems already notified, and when
 
         kwindoweffects.blur_available()  # binds the Wayland blur manager early
         self.picker_focused = False  # as reported by KWin (Qt learns about focus changes later)
@@ -416,11 +417,17 @@ class EmojifyApp(QObject):
     def _insert_finished(self, ok: bool, message: str) -> None:
         self.picker.committed()
         if not ok and message:
-            # The same problem (e.g. "copied, paste it yourself" on GNOME) is told once every 10 minutes.
-            now = time.monotonic()
-            if self._told.get(message, -1e9) + 600 < now:
-                self._told[message] = now
-                desk.notify("Emojify", message)
+            self._tell("Emojify", message)
+
+    def _tell(self, summary: str, message: str) -> None:
+        """The same problem (e.g. "copied, paste it yourself" on GNOME) is told once every 10 minutes."""
+        now = time.monotonic()
+        if self._told.get(message, -1e9) + 600 < now:
+            self._told[message] = now
+            desk.notify(summary, message)
+
+    def _write_failed(self, exc: OSError) -> None:
+        self._tell(_("Emojify no puede guardar tus ajustes y favoritos"), exc.strerror or str(exc))
 
     # -- settings / config --------------------------------------------------------
 
@@ -474,6 +481,9 @@ class EmojifyApp(QObject):
         self.apply_config()
 
     def reload_config(self) -> None:
+        if not config.readable():
+            log("config.toml can't be read (being edited?): keeping the current settings")
+            return
         new = config.load()
         if asdict(new) == self._applied:
             return

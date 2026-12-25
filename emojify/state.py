@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -72,7 +71,12 @@ class State:
 def load(path: Path = paths.STATE_FILE) -> State:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except FileNotFoundError:
+        return State()
     except (OSError, ValueError):
+        paths.set_aside(path)  # favorites and saved texts live here: the next save must not wipe them
         return State()
     st = State()
     if isinstance(data.get("recents"), list):
@@ -111,8 +115,5 @@ def load(path: Path = paths.STATE_FILE) -> State:
     return st
 
 
-def save(st: State, path: Path = paths.STATE_FILE) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(st), ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+def save(st: State, path: Path = paths.STATE_FILE) -> bool:
+    return paths.write_atomic(path, json.dumps(asdict(st), ensure_ascii=False, indent=1))
