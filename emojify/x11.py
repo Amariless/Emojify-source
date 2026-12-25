@@ -34,6 +34,7 @@ from .i18n import _
 from .keygrab import WATCHDOG_S, KeyCapture, Xkb
 
 KEY_PRESS, KEY_RELEASE = 2, 3
+MAPPING_NOTIFY = 34
 BAD_ACCESS = 10
 GRAB_SUCCESS = 0
 SHIFT, LOCK, CONTROL, MOD1, MOD2, MOD4 = 1, 2, 4, 8, 16, 64
@@ -276,6 +277,7 @@ class X11Xkb(Xkb):
             f.restype, f.argtypes = res, args
         self.x11 = lib
         self.conn = conn
+        self.group = 0  # the layout in use at the last reset
         if not lib.xkb_x11_setup_xkb_extension(conn.c, 1, 0, 0, None, None, None, None):
             raise OSError("no XKB extension")
         self.device = lib.xkb_x11_get_core_keyboard_device_id(conn.c)
@@ -290,6 +292,7 @@ class X11Xkb(Xkb):
         live = self.x11.xkb_x11_state_new_from_device(keymap, self.conn.c, self.device)
         locked = self.lib.xkb_state_serialize_mods(live, XKB_STATE_MODS_LOCKED) if live else 0
         group = self.lib.xkb_state_serialize_layout(live, XKB_STATE_LAYOUT_EFFECTIVE) if live else 0
+        self.group = group
         if live:
             self.lib.xkb_state_unref(live)
         if self.state:
@@ -355,6 +358,9 @@ class X11Capture(KeyCapture):
         self._hot_mods = 0
         self._hot_down = False
         self._watch = threading.Event()  # set while grabbed: the watchdog thread only runs then
+        self._shortcut = ""
+        self._remap = QTimer(self, singleShot=True, interval=300, timeout=self._layout_changed)
+        self._map_conn: XConn | None = None
         self.conn: XConn | None = None
         self._xkb: X11Xkb | None = None
         self._notifier: QSocketNotifier | None = None
@@ -368,6 +374,10 @@ class X11Capture(KeyCapture):
             self._notifier = QSocketNotifier(self.conn.fileno(), QSocketNotifier.Type.Read, self)
             self._notifier.activated.connect(lambda *_a: self._read_x())
             self.available = True
+            # The server only tells clients that don't speak XKB (self.conn does) about a new keymap this way.
+            self._map_conn = XConn()
+            self._map_notifier = QSocketNotifier(self._map_conn.fileno(), QSocketNotifier.Type.Read, self)
+            self._map_notifier.activated.connect(lambda *_a: self._read_mapping())
         except (OSError, AttributeError) as exc:
             log("X11 keyboard capture unavailable:", exc)
         log("X11 keyboard capture", "available" if self.available else "unavailable")
@@ -378,8 +388,28 @@ class X11Capture(KeyCapture):
 
     def set_shortcut(self, shortcut: str) -> None:
         super().set_shortcut(shortcut)
+        self._shortcut = shortcut
         if self._own_hotkey and self.available:
             self._grab_hotkey(shortcut)
+
+    def _read_mapping(self) -> None:
+        if self._map_conn is not None and any(ev[0] & 0x7f == MAPPING_NOTIFY for ev in self._map_conn.events()):
+            self._remap.start()
+
+    def _layout_changed(self) -> None:
+        """The layout changed: the shortcut may be on another physical key now."""
+        if self.conn is None or not self._own_hotkey or not self._shortcut:
+            return
+        if self._grabbed or self._paused:
+            self._remap.start()  # the picker is using the keymap: when it closes
+            return
+        try:
+            self._xkb.reset()
+        except OSError as exc:
+            log("xkb reset failed:", exc)
+            return
+        if self._hotkey_codes(self._shortcut) != (self._hot_codes, self._hot_mods):
+            self._grab_hotkey(self._shortcut)
 
     def _hotkey_codes(self, shortcut: str) -> tuple[list[int], int]:
         seq = QKeySequence(shortcut)
@@ -605,6 +635,11 @@ class X11Capture(KeyCapture):
 
     def close(self) -> None:
         self._pointer_timer.stop()
+        self._remap.stop()
+        if self._map_conn is not None:
+            self._map_notifier.setEnabled(False)
+            self._map_conn.close()
+            self._map_conn = None
         if self.conn is None:
             return
         if self._grabbed:
@@ -622,6 +657,7 @@ class XTestKeyboard:
     def __init__(self, capture: X11Capture | None = None) -> None:
         self.capture = capture
         self._dpy = None
+        self._xkb: X11Xkb | None = None
         try:
             x11 = _load(("X11", "libX11.so.6"))
             xtst = _load(("Xtst", "libXtst.so.6"))
@@ -650,6 +686,13 @@ class XTestKeyboard:
         """The key the X server maps to V right now (any layout), as an evdev code."""
         if self._dpy is None:
             return None
+        try:
+            if self._xkb is None:
+                self._xkb = X11Xkb(XConn())
+            self._xkb.reset()  # Xlib keeps the keymap of when we started: it misses a new layout
+            return self._xkb.keycode_for(0x76, self._xkb.group)
+        except (OSError, AttributeError) as exc:
+            log("no XKB keymap:", exc)
         code = self._x11.XKeysymToKeycode(self._dpy, 0x76)
         return code - 8 if code > 8 else None
 

@@ -237,6 +237,54 @@ def test_slow_clipboard_owner_is_waited_for(app):
     dc.sock = None
 
 
+# -- keyboard ----------------------------------------------------------------------------------------
+
+
+@linux_only
+def test_plasma_layout_change_is_noticed(tmp_path, monkeypatch):
+    from emojify import keygrab
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = {"LayoutList": "us", "VariantList": ""}
+    monkeypatch.setattr(keygrab, "_kconfig", lambda _file, _group, key: conf.get(key, ""))
+    rc = tmp_path / "kxkbrc"
+    rc.write_text("1")
+    xkb = keygrab.Xkb()
+    assert xkb.keycode_for(0x76) == 47
+    conf["VariantList"] = "dvorak"
+    rc.write_text("2")
+    os.utime(rc, ns=(1, 1))
+    assert xkb.keycode_for(0x76) == 52
+
+
+@linux_only
+def test_x11_shortcut_follows_the_layout(monkeypatch, app):
+    from emojify import x11
+
+    monkeypatch.delenv("DISPLAY", raising=False)
+    cap = x11.X11Capture(lambda: None)
+    keys = {"codes": [60]}
+    grabbed = []
+    cap._xkb = SimpleNamespace(reset=lambda: None, keycodes=lambda _sym: list(keys["codes"]))
+    cap.conn, cap.available = SimpleNamespace(), True
+    monkeypatch.setattr(cap, "_ungrab_hotkey", lambda: None)
+    monkeypatch.setattr(cap, "_try_keys", lambda codes, mods: grabbed.append(codes) or True)
+    cap._remap.setInterval(1)
+    note = bytes([x11.MAPPING_NOTIFY]) + bytes(31)
+    cap._map_conn = SimpleNamespace(events=lambda: [note, note])
+    try:
+        cap.set_shortcut("Meta+.")
+        cap._read_mapping()
+        spin(30)
+        assert grabbed == [[60]]  # same key: nothing to do
+        keys["codes"] = [26]  # Dvorak
+        cap._read_mapping()
+        spin(30)
+        assert grabbed == [[60], [26]] and cap._hot_codes == [26]
+    finally:
+        cap.conn = cap._map_conn = None
+
+
 # -- the user's own shortcuts and rules ------------------------------------------------------------------
 
 

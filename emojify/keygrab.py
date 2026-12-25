@@ -48,6 +48,15 @@ def _kconfig(file: str, group: str, key: str) -> str:
         return ""
 
 
+def _layouts_stamp() -> int:
+    """Changes when Plasma's keyboard settings are saved (cheaper than running kreadconfig6 at every use)."""
+    try:
+        return os.stat(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                                    "kxkbrc")).st_mtime_ns
+    except OSError:
+        return 0
+
+
 def current_layout() -> int:
     """Index of the active keyboard layout (Plasma's layout switcher)."""
     msg = QDBusMessage.createMethodCall("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", "getLayout")
@@ -82,6 +91,7 @@ class Xkb:
             ("xkb_context_new", vp, [ctypes.c_int]),
             ("xkb_keymap_new_from_names", vp, [vp, ctypes.POINTER(_RuleNames), ctypes.c_int]),
             ("xkb_keymap_mod_get_index", u32, [vp, ctypes.c_char_p]),
+            ("xkb_keymap_unref", None, [vp]),
             ("xkb_state_new", vp, [vp]),
             ("xkb_state_unref", None, [vp]),
             ("xkb_state_update_key", ctypes.c_int, [vp, u32, ctypes.c_int]),
@@ -104,20 +114,25 @@ class Xkb:
         self.ctx = lib.xkb_context_new(0)
         self.keymap = None
         self.state = None
+        self._stamp = 0  # kxkbrc when the keymap was made
         locale = (os.environ.get("LC_ALL") or os.environ.get("LC_CTYPE") or os.environ.get("LANG") or "C").encode()
         table = lib.xkb_compose_table_new_from_locale(self.ctx, locale, 0)
         self.compose = lib.xkb_compose_state_new(table, 0) if table else None
 
     def reset(self, group: int = 0, caps: bool = False, num: bool = False) -> None:
         """Fresh state with no keys down, on layout `group`, with the lock keys as the LEDs show."""
-        if self.keymap is None:
+        stamp = _layouts_stamp()
+        if self.keymap is None or stamp != self._stamp:  # the user may change the layouts at any time
             names = _RuleNames(b"evdev", (_kconfig("kxkbrc", "Layout", "Model") or "pc105").encode(),
                                _kconfig("kxkbrc", "Layout", "LayoutList").encode() or None,
                                _kconfig("kxkbrc", "Layout", "VariantList").encode() or None,
                                _kconfig("kxkbrc", "Layout", "Options").encode() or None)
-            self.keymap = self.lib.xkb_keymap_new_from_names(self.ctx, ctypes.byref(names), 0)
-            if not self.keymap:
+            keymap = self.lib.xkb_keymap_new_from_names(self.ctx, ctypes.byref(names), 0)
+            if not keymap:
                 raise OSError("xkb keymap")
+            if self.keymap:
+                self.lib.xkb_keymap_unref(self.keymap)
+            self.keymap, self._stamp = keymap, stamp
         if self.state:
             self.lib.xkb_state_unref(self.state)
         self.state = self.lib.xkb_state_new(self.keymap)
