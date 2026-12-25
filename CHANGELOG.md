@@ -1,5 +1,30 @@
 # Changes
 
+## Unreleased
+
+**Your data**
+- Damaged favorites or settings files (half written, a typo) are kept as `state.json.damaged` or
+  `config.toml.damaged` instead of being replaced by empty ones.
+- With a full or read-only disk Emojify opens and says it can't save, instead of closing at start.
+- Settings that are a symlink (dotfiles) stay a symlink.
+- What you copy with the picker open, or while an emoji is being pasted, stays on the clipboard. Clipboards
+  from slow apps are no longer lost, and passwords put back stay out of the clipboard history.
+- GNOME custom shortcuts, KWin rules and other Plasma shortcuts are left alone when the desktop doesn't answer.
+
+**Keyboard**
+- X11: the picker closes when another window takes the focus, so the emoji is never written there.
+- The picker closes when the screen locks or the computer sleeps. On X11 it also closes after 45 seconds
+  without touching the keyboard or the mouse: while it was open the screen could not lock.
+- Changing the keyboard layout with Emojify running no longer breaks the shortcut or pasting.
+- A keyboard that is unplugged or falls asleep with the picker open no longer uses a whole CPU core.
+- Ctrl is released if the desktop's remote control permission stops answering in the middle of a paste.
+
+**Other**
+- The AppImage starts with the session and from its shortcut when its folder has spaces in the name.
+- Hyprland: the AppImage no longer takes its own shortcut for another program's.
+- X11: the picker does not stay open off the screen when a monitor is unplugged or gets smaller.
+- "Update now" waits for slow connections instead of giving up after 5 minutes.
+
 ## 1.3.2
 
 - Linux on X11: a library was missing from the packages, so Emojify did not open on desktops without `libxcb-shape`.
