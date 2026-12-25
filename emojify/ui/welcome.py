@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Callable
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QColor, QFont, QKeyEvent, QKeySequence, QPaintEvent
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QKeySequenceEdit, QLabel,
-                               QLineEdit, QPushButton, QVBoxLayout, QWidget)
+                               QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import desktop, i18n
 from ..desktop import WINDOWS
@@ -85,13 +85,14 @@ class WelcomeWindow(CardMixin, QWidget):
 
     # -- layout -----------------------------------------------------------------------
 
-    def build(self) -> None:
-        """(Re)build in the current language and theme."""
+    def build(self, scrolled: bool = False) -> None:
+        """(Re)build in the current language and theme. `scrolled` is for screens too short for it all."""
         cfg = self.app.cfg
         self.colors = theme.colors(cfg.window.theme, see_through(cfg.window.blur))
         self.setWindowTitle(_("Bienvenida a Emojify"))
         if self._body is not None:
             self.outer.removeWidget(self._body)
+            self._body.hide()
             self._body.deleteLater()
         body = self._body = QWidget(self)
         lay = QVBoxLayout(body)
@@ -117,7 +118,17 @@ class WelcomeWindow(CardMixin, QWidget):
         right.addStretch(1)
         columns.addLayout(left, 1)
         columns.addLayout(right, 1)
-        lay.addLayout(columns)
+        if scrolled:
+            inner = QWidget()
+            columns.setContentsMargins(0, 0, 10, 10)  # room for the cards' shadows
+            inner.setLayout(columns)
+            scroll = QScrollArea(body)
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setWidget(inner)
+            lay.addWidget(scroll, 1)
+        else:
+            lay.addLayout(columns)
 
         lay.addSpacing(4)
         buttons = QHBoxLayout()
@@ -135,11 +146,16 @@ class WelcomeWindow(CardMixin, QWidget):
 
         self.outer.addWidget(body)
         self.setStyleSheet(stylesheet(self.colors) + self._extra_style())
-        self.setFixedWidth(WIDTH + 2 * SHADOW)
+        area = self.screen().availableGeometry()
+        self.setFixedWidth(min(WIDTH + 2 * SHADOW, area.width()))
         self._refresh_shortcut()
         self.adjustSize()
         # Wrapped labels need more height at the final width than adjustSize() assumes.
-        self.resize(self.width(), max(self.height(), self.outer.totalHeightForWidth(self.width())))
+        height = max(self.height(), self.outer.totalHeightForWidth(self.width()))
+        if not scrolled and height > area.height():
+            self.build(scrolled=True)
+            return
+        self.resize(self.width(), area.height() if scrolled else height)
         self.update()
 
     def _extra_style(self) -> str:

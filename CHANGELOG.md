@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.1
+
+- Settings and the welcome window fit small and scaled screens; the welcome scrolls when it is too tall.
+
 ## 1.3.0
 
 **Linux: more desktops, more ways to install**

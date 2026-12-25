@@ -115,7 +115,9 @@ class SettingsWindow(CardMixin, QWidget):
         outer.addLayout(bottom)
 
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
-        self.resize(860, 760)
+        # Same card size everywhere it fits; on a small or heavily scaled screen, less.
+        area = self.screen().availableGeometry()
+        self.resize(min(860, area.width()), min(760, area.height()))
         self.setStyleSheet(stylesheet(self.colors))
         self._discarding = False
 
