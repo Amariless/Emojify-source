@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 1.3.4
 
 - Linux: the AppImage opens on desktops without `libxkbcommon-x11` or `libgthread`. It carries its own copy
   and uses it only when the system has none (`libxkbcommon-x11` needs glibc 2.33 or newer: Debian 12, Ubuntu 22.04).
