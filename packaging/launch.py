@@ -1,5 +1,6 @@
 """Entry point of the self-contained builds (PyInstaller): Windows, and Linux's bundle/."""
 
+import ctypes
 import os
 import sys
 
@@ -21,6 +22,15 @@ if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
         if os.path.exists(certs):
             os.environ.setdefault("SSL_CERT_FILE", certs)
             break
+    # Libraries Qt needs that some desktops don't install. Loaded here, before Qt looks for them; the system's
+    # copy goes first, as it matches the system's keyboard configuration (see tools/build_bundle.sh).
+    for name in ("libgthread-2.0.so.0", "libxkbcommon-x11.so.0"):
+        for path in (name, os.path.join(sys._MEIPASS, "fallback", name)):
+            try:
+                ctypes.CDLL(path)
+                break
+            except OSError:
+                continue
 
 from emojify.cli import main  # noqa: E402
 

@@ -48,10 +48,17 @@ cd "$ROOT"
 # keyboard configuration (and the AppImage must not carry libwayland-client). Qt's own libraries, ICU and
 # the small X11 protocol helpers (libxcb-*, libSM, libICE) stay: GTK desktops often lack libxcb-cursor0, and
 # minimal installs lack libxcb-render0/libxcb-shape0.
+# libgthread and libxkbcommon-x11 are missing on some desktops: they go to fallback/, which packaging/launch.py
+# only uses when the system lacks them. libxkbcommon goes along: both share private structures, so
+# our libxkbcommon-x11 can't work with the system's libxkbcommon.
 cd "$OUT/_internal"
+mkdir fallback
 for f in lib*.so*; do
     case $f in
         libpython*|libQt6*|libicu*|libpyside*|libshiboken*) ;;
+        libgthread-2.0.so.0|libxkbcommon.so.0|libxkbcommon-x11.so.0)
+            cp -L "$f" "fallback/$f" && rm -f "$f"
+            command -v patchelf >/dev/null && patchelf --set-rpath '$ORIGIN:$ORIGIN/../PySide6/Qt/lib' "fallback/$f" ;;
         libxcb-*|libSM.so*|libICE.so*) ;;  # X11 protocol helpers: stable ABIs, often missing on GTK desktops
         *) rm -f "$f" ;;
     esac
@@ -80,12 +87,16 @@ cd "$ROOT"
 find "$OUT" -path '*plugins/platforms/libqwayland-generic.so' | grep -q . || { echo "no Wayland plugin" >&2; exit 1; }
 find "$OUT" -path '*plugins/platforms/libqxcb.so' | grep -q . || { echo "no X11 plugin" >&2; exit 1; }
 [ -e "$OUT/_internal/PySide6/Qt/lib/libxcb-cursor.so.0" ] || { echo "libxcb-cursor.so.0 missing next to Qt" >&2; exit 1; }
+for f in libgthread-2.0.so.0 libxkbcommon.so.0 libxkbcommon-x11.so.0; do
+    [ -e "$OUT/_internal/fallback/$f" ] || { echo "$f missing in fallback/" >&2; exit 1; }
+done
 # Every xcb helper Qt's X11 plugin asks for must be in the bundle (libxcb.so.1 itself is a dependency).
 missing=$(find "$OUT/_internal/PySide6/Qt/lib" "$OUT/_internal/PySide6/Qt/plugins/platforms" -name '*xcb*.so*' -exec objdump -p {} + \
     | awk '$1 == "NEEDED" && $2 ~ /^libxcb-/ { print $2 }' | sort -u \
     | while read -r lib; do [ -e "$OUT/_internal/PySide6/Qt/lib/$lib" ] || echo "$lib"; done)
 [ -z "$missing" ] || { echo "missing next to Qt:" $missing >&2; exit 1; }
-need=$(find "$OUT" -type f \( -name '*.so*' -o -name emojify \) -exec objdump -T {} + 2>/dev/null \
+# Except the spare libxkbcommon (glibc 2.33 when built on Ubuntu 22.04): older systems just go on without it.
+need=$(find "$OUT" -type f \( -name '*.so*' -o -name emojify \) ! -path '*/fallback/libxkbcommon.so.0' -exec objdump -T {} + 2>/dev/null \
     | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sed 's/GLIBC_//' | sort -Vu | tail -1)
 echo "bundle: $(du -sh "$OUT" | cut -f1), needs glibc $need"
 if [ "$(printf '%s\n%s\n' "$need" "$GLIBC_MAX" | sort -V | tail -1)" != "$GLIBC_MAX" ]; then
