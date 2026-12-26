@@ -4,6 +4,9 @@
 
 - Linux: the AppImage opens on desktops without `libxkbcommon-x11` or `libgthread`. It carries its own copy
   and uses it only when the system has none (`libxkbcommon-x11` needs glibc 2.33 or newer: Debian 12, Ubuntu 22.04).
+- Windows: the picker closes when another window takes the focus, so the emoji is never written there.
+- With the picker set to stay open, an emoji still waiting for Enter to be released is dropped if you change
+  windows, instead of being written in the new one.
 
 ## 1.3.3
 

@@ -103,3 +103,19 @@ def test_ctrl_c_copies_the_selected_item():
     assert not p._key_press(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier, ""))
     assert copied == [expected]
     p.hide()
+
+
+def test_nothing_is_written_if_the_focus_leaves_before_enter_is_released():
+    """Staying open: the emoji chosen for one window was written half a second later in the next one."""
+    p = make_picker()
+    got = []
+    p.insert.connect(lambda text, close: got.append(text))
+    p.sticky, p.cfg.general.close_on_select = True, False
+    p.search.setText("fire")
+    p._enter_down = True
+    p._key_press(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, ""))
+    assert p._pending is not None
+    p.set_passive(True)  # another window took the focus
+    p._flush_pending(True)  # what the timer does after 500 ms
+    assert got == []
+    p.hide()

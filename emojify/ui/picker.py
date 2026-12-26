@@ -733,6 +733,9 @@ class Picker(QWidget):
     def set_passive(self, passive: bool) -> None:
         """Passive: KWin refuses to focus the picker (window rule on the title), so clicks on
         emojis go straight into the chat that keeps the keyboard, like an on-screen keyboard."""
+        if passive:  # an emoji still waiting for Enter to be released was meant for the window we just left
+            self._pending = None
+            self.committed()
         if passive != self.passive:
             self.passive = passive
             self._set_caption("")

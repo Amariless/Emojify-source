@@ -377,6 +377,36 @@ def test_x11_closes_when_another_window_takes_the_focus(monkeypatch, app):
         cap.conn, cap._grabbed = None, False
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_windows_closes_when_another_window_takes_the_focus(monkeypatch, app):
+    """SendInput writes in whatever window has the focus: a dialog that popped up got the emoji."""
+    from emojify import winhook
+
+    active, ours = [70], [False]
+    fake = SimpleNamespace(GetForegroundWindow=lambda: active[0])
+    monkeypatch.setattr(winhook.WinCapture, "_run", lambda self: self._ready.set())  # no real hooks
+    monkeypatch.setattr(winhook, "user32", fake)
+    monkeypatch.setattr(winhook, "foreground_is_ours", lambda: ours[0])
+    cap, left = winhook.WinCapture(lambda: None), []
+    cap.outside_click.connect(lambda: (left.append(1), cap.stop()))
+    cap.start()
+    for active[0] in (70, None, 70):  # None: Windows is moving the focus
+        assert cap.check_focus()
+    active[0], ours[0] = 90, True  # our own menu
+    assert cap.check_focus()
+    active[0], ours[0] = 80, False
+    assert not cap.check_focus()
+    assert left == [1]
+    assert cap.check_focus()  # staying open, clicks on emojis write in the new window
+    cap.start()  # the shortcut takes the keyboard back there
+    assert cap.check_focus() and left == [1]
+    cap.watch_pointer(True)  # and nobody has to choose an emoji for it to notice
+    active[0] = 70
+    spin(250)
+    cap.watch_pointer(False)
+    assert left == [1, 1]
+
+
 @pytest.mark.skipif(not os.environ.get("DBUS_SESSION_BUS_ADDRESS"), reason="needs a session bus")
 @linux_only
 def test_screen_lock_and_sleep_are_noticed(monkeypatch):

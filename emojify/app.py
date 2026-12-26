@@ -358,6 +358,9 @@ class EmojifyApp(QObject):
             if close:
                 self.picker.hide()
             return
+        if WINDOWS and not self.capture.check_focus():
+            self.picker.committed()  # another window has just taken the focus: we stepped aside, nothing is written
+            return
         self.st.record(text, self.cfg.general.recents_max, extra=self.picker.mode != EMOJI)  # kaomoji / symbol
         QTimer.singleShot(0, lambda: state.save(self.st))
         if self.picker.capture_mode:

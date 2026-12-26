@@ -5,8 +5,9 @@ so the chat keeps it. A WH_KEYBOARD_LL hook, running in its own thread, sees eve
 first: it takes the configured shortcut (Win+. included, ahead of the system emoji panel)
 and, while the picker is open, swallows the keys and sends them to the search field instead.
 Modifiers always go through, so the system never ends up with a stuck key. A WH_MOUSE_LL
-hook notices clicks outside our windows. Emojis are typed with SendInput (Unicode), so the
-clipboard is not touched.
+hook notices clicks outside our windows, and the picker also closes if another window takes the
+focus by itself (a dialog that pops up): the emoji would be written there. Emojis are typed
+with SendInput (Unicode), so the clipboard is not touched.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import os
 import threading
 from ctypes import wintypes
 
-from PySide6.QtCore import QCoreApplication, QObject, Qt, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QWidget
 
@@ -154,6 +155,8 @@ class WinCapture(QObject):
         self.available = True
         self._capturing = False
         self._watch = False
+        self._active = 0  # the window that had the focus at the last look
+        self._focus_timer = QTimer(self, interval=100, timeout=self.check_focus)
         self._vk, self._mods = 0xBE, frozenset({"win"})  # Win+.
         self._down: set[int] = set()  # non-modifier keys currently held
         self._passed: set[int] = set()  # their key-down went to the system: so must the key-up
@@ -192,6 +195,7 @@ class WinCapture(QObject):
 
     def start(self) -> None:
         if not self._capturing:
+            self._active = user32.GetForegroundWindow() or 0
             self._capturing = True
             self.grabbed_changed.emit(True)
 
@@ -202,6 +206,23 @@ class WinCapture(QObject):
 
     def watch_pointer(self, on: bool) -> None:
         self._watch = on
+        if on:
+            self._focus_timer.start()
+        else:
+            self._focus_timer.stop()
+
+    def check_focus(self) -> bool:
+        """False if another window has taken the focus since the picker took the keyboard. Also called right
+        before typing: SendInput writes in whatever window has the focus."""
+        active = user32.GetForegroundWindow() or 0  # none while Windows moves the focus
+        if not active or active == self._active or foreground_is_ours():
+            return True
+        before, self._active = self._active, active
+        if before and self._capturing:
+            log("another window took the focus")
+            self.outside_click.emit()
+            return False
+        return True
 
     # -- hook thread --------------------------------------------------------------------
 

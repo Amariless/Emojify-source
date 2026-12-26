@@ -3,6 +3,7 @@
 Starts a test "chat" window that logs what it receives and "sends" on Enter (like WhatsApp),
 starts Emojify, and types like a user: Win+. , a search, Enter, five fast Enters, Esc.
 The chat must receive the emojis and must never get an Enter while the picker is open.
+Then a second window takes the focus with the picker open: the emoji must not be written there.
 
 Usage: python tools/win_e2e.py OUT_DIR EMOJIFY_COMMAND...
 """
@@ -29,18 +30,19 @@ TARGET = textwrap.dedent(f"""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QPlainTextEdit
     OUT = Path({str(OUT)!r})
+    title, name = sys.argv[1:]
     class Chat(QPlainTextEdit):
         def keyPressEvent(self, e):
             if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                with open(OUT / "sent.txt", "a", encoding="utf-8") as f:
+                with open(OUT / (name + "-sent.txt"), "a", encoding="utf-8") as f:
                     f.write(self.toPlainText() + "\\n")
                 self.clear()
                 return
             super().keyPressEvent(e)
     app = QApplication(sys.argv)
     w = Chat()
-    w.setWindowTitle("E2E CHAT")
-    w.textChanged.connect(lambda: (OUT / "chat.txt").write_text(w.toPlainText(), encoding="utf-8"))
+    w.setWindowTitle(title)
+    w.textChanged.connect(lambda: (OUT / (name + ".txt")).write_text(w.toPlainText(), encoding="utf-8"))
     w.resize(500, 200)
     w.move(40, 40)
     w.show()
@@ -134,7 +136,7 @@ def daemon_log() -> str:
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    for f in ("chat.txt", "sent.txt"):
+    for f in ("chat.txt", "chat-sent.txt", "popup.txt", "popup-sent.txt"):
         (OUT / f).unlink(missing_ok=True)
     APP_LOG.unlink(missing_ok=True)
     # Own config folder, in "keep open" mode: every Enter inserts and none may reach the chat.
@@ -142,7 +144,8 @@ def main() -> int:
     (appdata / "Emojify").mkdir(parents=True, exist_ok=True)
     (appdata / "Emojify" / "config.toml").write_text("[general]\nclose_on_select = false\n", encoding="utf-8")
     env = dict(os.environ, EMOJIFY_DEBUG="1", APPDATA=str(appdata))
-    chat = subprocess.Popen([sys.executable, "-c", TARGET])
+    chat = subprocess.Popen([sys.executable, "-c", TARGET, "E2E CHAT", "chat"])
+    popup = None
     log = open(OUT / "daemon.log", "w", encoding="utf-8")
     daemon = subprocess.Popen(CMD + ["--daemon"], env=env, stdout=log, stderr=subprocess.STDOUT)
     deadline = time.monotonic() + 90
@@ -170,7 +173,7 @@ def main() -> int:
         screenshot("3-closed")
         tap("x", "enter")
         time.sleep(0.6)
-        sent = [line for line in read("sent.txt").splitlines()]
+        sent = [line for line in read("chat-sent.txt").splitlines()]
         print("chat sent:", sent)
         expected = "hi " + "\U0001F525" * 6 + "x"
         if sent != [expected]:
@@ -178,10 +181,29 @@ def main() -> int:
             ok = False
         else:
             print("OK: 6 emojis typed, no Enter reached the chat while the picker was open")
+        combo("win", "period")
+        time.sleep(1.0)
+        tap("f", "i", "r", "e")
+        time.sleep(0.6)
+        popup = subprocess.Popen([sys.executable, "-c", TARGET, "E2E POPUP", "popup"])
+        deadline = time.monotonic() + 15
+        while not user32.FindWindowW(None, "E2E POPUP") and time.monotonic() < deadline:
+            time.sleep(0.2)
+        time.sleep(0.5)
+        print("popup focused:", focus("E2E POPUP"))
+        tap("enter")
+        time.sleep(0.8)
+        screenshot("4-popup")
+        got = read("popup.txt") + read("popup-sent.txt")
+        if "\U0001F525" in got:
+            print("FAIL: the emoji was written in the window that took the focus:", repr(got))
+            ok = False
+        else:
+            print("OK: nothing written in the window that took the focus")
         for window in ("--welcome", "--settings"):
             subprocess.run(CMD + [window], env=env, timeout=20)
             time.sleep(2)
-            screenshot(f"4{window}")
+            screenshot(f"5{window}")
             if daemon.poll() is not None or "Traceback" in daemon_log():
                 print("FAIL: error after opening", window)
                 ok = False
@@ -189,8 +211,8 @@ def main() -> int:
     finally:
         subprocess.run(CMD + ["--quit"], env=env, timeout=20)
         time.sleep(1)
-        for p in (daemon, chat):
-            if p.poll() is None:
+        for p in (daemon, chat, popup):
+            if p is not None and p.poll() is None:
                 p.kill()
         log.close()
     print(daemon_log()[-4000:])
