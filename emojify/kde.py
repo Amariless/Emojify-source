@@ -206,11 +206,6 @@ def set_shortcut(sequence: str) -> list[str]:
 
 # --- ydotool (older installs) ---------------------------------------------------
 
-def ydotool_service_active() -> bool:
-    out = _run("systemctl", "--user", "is-active", "ydotool.service")
-    return (out or "").strip() == "active"
-
-
 def start_ydotool_service() -> None:
     # Arch ships a user unit; other distros get emojify-ydotoold.service from install.sh.
     for unit in ("ydotool.service", "emojify-ydotoold.service"):
@@ -228,7 +223,6 @@ class KdeDesktop(Desktop):
     places_window = False
     focus_free = True
     can_refocus = True
-    reports_activation = True
 
     def setup(self, first_run, cfg, exec_path, done) -> None:
         shortcut = cfg.general.shortcut

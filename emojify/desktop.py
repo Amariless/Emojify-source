@@ -151,7 +151,6 @@ class Desktop:
     places_window = False  # the app moves the picker itself (else KWin or the compositor does)
     focus_free = False  # the picker can stay open without taking the keyboard from the chat
     can_refocus = False  # can give the keyboard to the chat and back while the picker stays open
-    reports_activation = False  # tells the app when another window takes the focus
 
     def __init__(self) -> None:
         self.session = session_type()
