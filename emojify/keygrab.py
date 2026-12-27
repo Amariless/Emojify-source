@@ -35,6 +35,16 @@ TAP_MAX_S = 0.3  # touchpad touch shorter than this, without moving, is a tap (c
 MOD_KEYS = {29, 97, 42, 54, 56, 100, 125, 126, 58, 69}  # ctrl, shift, alt, meta, caps, num lock
 
 
+def watch_own_presses(capture: QObject, on: bool) -> None:
+    """`capture.eventFilter` sees every event of the app: in Python that doubles the time to open the settings,
+    so it is only there while a click outside the picker matters."""
+    app = QCoreApplication.instance()
+    if app is not None:
+        app.removeEventFilter(capture)
+        if on:
+            app.installEventFilter(capture)
+
+
 class _RuleNames(ctypes.Structure):
     _fields_ = [(n, ctypes.c_char_p) for n in ("rules", "model", "layout", "variant", "options")]
 
@@ -48,11 +58,11 @@ def _kconfig(file: str, group: str, key: str) -> str:
         return ""
 
 
-def _layouts_stamp() -> int:
+def _config_stamp(file: str) -> int:
     """Changes when Plasma's keyboard settings are saved (cheaper than running kreadconfig6 at every use)."""
     try:
         return os.stat(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                                    "kxkbrc")).st_mtime_ns
+                                    file)).st_mtime_ns
     except OSError:
         return 0
 
@@ -121,7 +131,7 @@ class Xkb:
 
     def reset(self, group: int = 0, caps: bool = False, num: bool = False) -> None:
         """Fresh state with no keys down, on layout `group`, with the lock keys as the LEDs show."""
-        stamp = _layouts_stamp()
+        stamp = _config_stamp("kxkbrc")
         if self.keymap is None or stamp != self._stamp:  # the user may change the layouts at any time
             names = _RuleNames(b"evdev", (_kconfig("kxkbrc", "Layout", "Model") or "pc105").encode(),
                                _kconfig("kxkbrc", "Layout", "LayoutList").encode() or None,
@@ -256,9 +266,7 @@ class KeyCapture(QObject):
         self._outside_check = QTimer(self, singleShot=True, interval=40, timeout=self._check_outside)
         self._own_press = 0.0  # last mouse/touch press Qt delivered to one of our windows
         self._click_at = 0.0  # last press read from the pointer devices
-        app = QCoreApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
+        self._repeat_stamp = -1  # kcminputrc when _repeat_delay and _repeat_rate were read from it
         try:
             self._xkb = Xkb()
             self._xkb.reset()
@@ -385,8 +393,21 @@ class KeyCapture(QObject):
     def watch_pointer(self, on: bool) -> None:
         self._watch_pointer = on
         self._enable(self._pointers, on)
+        watch_own_presses(self, on)
 
     # -- grab ---------------------------------------------------------------------
+
+    def _read_repeat(self) -> None:
+        """Plasma's key repeat, read again only when its settings are saved."""
+        stamp = _config_stamp("kcminputrc")
+        if stamp == self._repeat_stamp:
+            return
+        self._repeat_stamp = stamp
+        delay = _kconfig("kcminputrc", "Keyboard", "RepeatDelay")
+        rate = _kconfig("kcminputrc", "Keyboard", "RepeatRate")
+        self._repeat_delay = int(delay) if delay.isdigit() else 600
+        self._repeat_rate = max(1, int(float(rate))) if rate.replace(".", "", 1).isdigit() else 25
+        self._no_repeat = _kconfig("kcminputrc", "Keyboard", "KeyRepeat") == "nothing"
 
     def _grab(self) -> None:
         grabbed = []
@@ -418,11 +439,7 @@ class KeyCapture(QObject):
         except Exception:
             group = 0
         self._xkb.reset(group, caps=ev_.LED_CAPSL in leds, num=ev_.LED_NUML in leds)
-        delay = _kconfig("kcminputrc", "Keyboard", "RepeatDelay")
-        rate = _kconfig("kcminputrc", "Keyboard", "RepeatRate")
-        self._repeat_delay = int(delay) if delay.isdigit() else 600
-        self._repeat_rate = max(1, int(float(rate))) if rate.replace(".", "", 1).isdigit() else 25
-        self._no_repeat = _kconfig("kcminputrc", "Keyboard", "KeyRepeat") == "nothing"
+        self._read_repeat()
         self._enable(self._keyboards, True)
         self._beat = time.monotonic()
         self._heartbeat.start()

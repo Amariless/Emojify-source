@@ -18,20 +18,19 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
-import os
 import struct
 import threading
 import time
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSocketNotifier, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSocketNotifier, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QKeySequence
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .debug import log
 from .desktop import Desktop
 from .i18n import _
-from .keygrab import WATCHDOG_S, KeyCapture, Xkb
+from .keygrab import WATCHDOG_S, KeyCapture, Xkb, watch_own_presses
 
 KEY_PRESS, KEY_RELEASE = 2, 3
 MAPPING_NOTIFY = 34
@@ -370,9 +369,6 @@ class X11Capture(KeyCapture):
         self.conn: XConn | None = None
         self._xkb: X11Xkb | None = None
         self._notifier: QSocketNotifier | None = None
-        app = QCoreApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
         try:
             self.conn = XConn()
             self._xkb = X11Xkb(self.conn)
@@ -565,6 +561,7 @@ class X11Capture(KeyCapture):
 
     def watch_pointer(self, on: bool) -> None:
         self._watch_pointer = on
+        watch_own_presses(self, on)
         if on and self.available:
             self._buttons = self.conn.pointer()[2] & BUTTONS_MASK
             self._active = 0
@@ -822,7 +819,3 @@ class X11Desktop(Desktop):
         if self._conn is not None:
             self._conn.close()
             self._conn = None
-
-
-def x11_available() -> bool:
-    return bool(os.environ.get("DISPLAY"))
