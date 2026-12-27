@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from .. import __version__, builder, config, i18n, paths, state
 from .. import desktop
@@ -114,11 +115,10 @@ class SettingsWindow(CardMixin, QWidget):
             bottom.addWidget(b)
         outer.addLayout(bottom)
 
-        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.nav.currentRowChanged.connect(self._show_page)
         # Same card size everywhere it fits; on a small or heavily scaled screen, less.
         area = self.screen().availableGeometry()
         self.resize(min(860, area.width()), min(760, area.height()))
-        self.setStyleSheet(stylesheet(self.colors))
         self._discarding = False
 
     # -- lifecycle ----------------------------------------------------------------
@@ -139,11 +139,24 @@ class SettingsWindow(CardMixin, QWidget):
             w = self.stack.widget(0)
             self.stack.removeWidget(w)
             w.deleteLater()
-        for key, _icon, _label in PAGES:
-            self.stack.addWidget(self._page(key))
+        self._built: set[int] = set()
+        for _page in PAGES:
+            self.stack.addWidget(QWidget())  # each page is built the first time it is shown
         self.nav.setCurrentRow(row)
-        self.stack.setCurrentIndex(row)
+        self._show_page(row)
         self._changed()
+
+    def _show_page(self, index: int) -> None:
+        if 0 <= index < self.stack.count() and index not in self._built:
+            self._replace_page(index)
+        self.stack.setCurrentIndex(index)
+
+    def _replace_page(self, index: int) -> None:
+        self._built.add(index)
+        old = self.stack.widget(index)
+        self.stack.insertWidget(index, self._page(PAGES[index][0]))
+        self.stack.removeWidget(old)
+        old.deleteLater()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -194,6 +207,7 @@ class SettingsWindow(CardMixin, QWidget):
                 return
         self._discarding = False
         event.accept()
+        self.app.settings_closed()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape:
@@ -212,10 +226,7 @@ class SettingsWindow(CardMixin, QWidget):
     def _reset(self, section: str) -> None:
         setattr(self.draft, section, getattr(config.Config(), section))
         index = [k for k, _i, _l in PAGES].index(section)
-        old = self.stack.widget(index)
-        self.stack.insertWidget(index, self._page(section))
-        self.stack.removeWidget(old)
-        old.deleteLater()
+        self._replace_page(index)
         self.stack.setCurrentIndex(index)
         self._changed()
 
@@ -559,6 +570,8 @@ class SettingsWindow(CardMixin, QWidget):
             status.setText(_("Descargando…"))
 
             def done(ok: bool, msg: str) -> None:
+                if not isValid(btn):
+                    return  # the window was closed meanwhile
                 btn.setEnabled(True)
                 status.setText(msg.splitlines()[-1] if msg else (_("Listo") if ok else _("Error")))
             self.app.run_update(force=False, quiet=True, done=done)
@@ -610,6 +623,8 @@ class SettingsWindow(CardMixin, QWidget):
         self._col.addWidget(lift(card, self.colors))
 
         def show(latest: str, newer: bool) -> None:
+            if not isValid(check):
+                return  # the window was closed meanwhile
             from ..appupdate import RELEASES_PAGE
 
             from ..appupdate import can_update
@@ -628,6 +643,8 @@ class SettingsWindow(CardMixin, QWidget):
                 version.setText(_("No se pudo comprobar (¿sin conexión?)."))
 
         def updated(ok: bool, message: str) -> None:
+            if not isValid(update):
+                return
             update.setEnabled(True)
             version.setText(message)
 

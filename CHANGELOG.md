@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+- Lighter in the background: about 15 MB less memory after starting and 30 MB less after using the picker and
+  the settings, whose memory is given back when they close.
+- Starts a third faster, and the settings open about five times faster.
+- GNOME, Sway, Hyprland and other desktops where the shortcut runs `emojify`: the picker appears about 0.1 s
+  sooner (installed with `install.sh`).
+- Plasma: opening the picker no longer runs three programs to read the keyboard's repeat settings.
+- Closing the settings during an update no longer causes an error in the log.
+
 ## 1.3.4
 
 - Linux: the AppImage opens on desktops without `libxkbcommon-x11` or `libgthread`. It carries its own copy

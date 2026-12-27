@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import json
+import linecache
 import os
 import shutil
 import sys
@@ -10,7 +13,7 @@ import threading
 import time
 from dataclasses import asdict
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QProcess, QProcessEnvironment, QTimer, Signal, Slot
+from PySide6.QtCore import QByteArray, QFileSystemWatcher, QObject, QProcess, QProcessEnvironment, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -25,6 +28,7 @@ from .ui import fontcheck, theme
 from .ui.effects import kwindoweffects
 from .ui.picker import EMOJI, Picker
 
+TIDY_AFTER_MS = 5000  # after starting, or closing a window: give the memory it needed back to the system
 UPDATE_INTERVAL_DAYS = 1  # check the Emojibase/CLDR versions once a day
 
 desk = desktop.current()  # this desktop's integration (kde.py, x11.py, wayland.py or win.py)
@@ -42,6 +46,18 @@ def exec_path() -> str:
     if os.access(launcher, os.X_OK):
         return launcher  # picks the system's Python or the self-contained build at each start
     return sys.executable if getattr(sys, "frozen", False) else f"{sys.executable} -m emojify"
+
+
+def release_memory() -> None:
+    linecache.clearcache()  # PySide reads the source of every module it sees imported, and Python keeps it
+    gc.unfreeze()
+    gc.collect()
+    gc.freeze()  # what is left stays: without this, every full collection stops the picker 20 ms to look at it
+    if sys.platform.startswith("linux"):
+        try:
+            ctypes.CDLL(None).malloc_trim(ctypes.c_size_t(0))
+        except (OSError, AttributeError):  # musl
+            pass
 
 
 def app_icon() -> QIcon:
@@ -134,6 +150,8 @@ class EmojifyApp(QObject):
         self.icon = app_icon()
         self._applied = asdict(self.cfg)
         self._settings = None
+        self._settings_last: tuple[int, QByteArray] | None = None  # page and geometry when it was closed
+        self._tidy_timer = QTimer(self, singleShot=True, interval=TIDY_AFTER_MS, timeout=release_memory)
         self._updating = False
         self._update_done.connect(self._update_finished)
         self._app_update_done.connect(self._app_update_finished)
@@ -209,6 +227,7 @@ class EmojifyApp(QObject):
         self._update_timer.start()
         QTimer.singleShot(60_000, self._maybe_check_updates)
         QTimer.singleShot(0, self.setup_desktop)
+        self._tidy_timer.start()
 
     def _watch_color_files(self) -> None:
         """Watch each color file, or its folder until the file exists (Plasma and editors replace files)."""
@@ -315,6 +334,7 @@ class EmojifyApp(QObject):
         self._for_welcome = welcome is not None and welcome.isVisible() and welcome.isActiveWindow()
         if self._for_welcome:
             welcome.shortcut_seen()  # the user is trying the shortcut in the welcome window
+        self._tidy_timer.stop()
         self.target_class = window_class
         capture = self.capture_mode
         self.picker.capture_mode = capture
@@ -328,6 +348,7 @@ class EmojifyApp(QObject):
     def _picker_hidden(self) -> None:
         self.capture.stop()
         self.capture.watch_pointer(False)
+        self._tidy_timer.start()
 
     def _screen_locked(self) -> None:
         """The keyboard is needed for the password: on X11 the locker can't even start while we hold it."""
@@ -459,6 +480,7 @@ class EmojifyApp(QObject):
         from .ui.welcome import WelcomeWindow
 
         self.picker.dismiss()
+        self._tidy_timer.stop()
         if getattr(self, "_welcome", None) is None:
             self._welcome = WelcomeWindow(self)
         self._welcome.show()
@@ -478,18 +500,31 @@ class EmojifyApp(QObject):
     def welcome_closed(self) -> None:
         log("welcome closed")
         QTimer.singleShot(0, lambda: setattr(self, "_welcome", None))
+        self._tidy_timer.start()
 
     def show_settings(self) -> None:
         from .ui.settings import SettingsWindow
 
         self.picker.dismiss()
+        self._tidy_timer.stop()
         if self._settings is None:
             self._settings = SettingsWindow(self)
+            if self._settings_last is not None:
+                self._settings.nav.setCurrentRow(self._settings_last[0])
+                self._settings.restoreGeometry(self._settings_last[1])
         if not self._settings.isVisible():
             self._settings.load()
         self._settings.show()
         self._settings.raise_()
         self._settings.activateWindow()
+
+    def settings_closed(self) -> None:
+        """Hundreds of widgets that are rebuilt when it opens again: don't keep them in memory."""
+        window, self._settings = self._settings, None
+        if window is not None:
+            self._settings_last = (window.nav.currentRow(), window.saveGeometry())
+            window.deleteLater()
+        self._tidy_timer.start()
 
     def _watch_config(self) -> None:
         for p in (str(paths.CONFIG_FILE), str(paths.CONFIG_DIR)):
@@ -779,9 +814,9 @@ def use_kde_palette(qapp: QApplication) -> None:
 def run_daemon(show: str = "") -> int:
     """`show` is "", "picker", "settings" or "welcome"."""
     install_error_log()
+    linecache.clearcache()  # see release_memory(); now, so the emoji data takes that memory
+    gc.disable()  # nothing to collect while everything is being created
     if WINDOWS:
-        import ctypes
-
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Emojify")  # own taskbar icon
         # Qt's DirectWrite engine paints the bundled Twemoji (a COLR font loaded by the app) blank; FreeType
         # draws it in color, flags included.
@@ -839,5 +874,7 @@ def run_daemon(show: str = "") -> int:
         QTimer.singleShot(0, lambda: app.show_picker(""))
     elif show == "settings":
         QTimer.singleShot(0, app.show_settings)
+    gc.freeze()
+    gc.enable()
     QTimer.singleShot(0, lambda: log("ready", __version__))
     return qapp.exec()
