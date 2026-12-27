@@ -1,13 +1,13 @@
 # Changes
 
-## Unreleased
+## 1.3.5
 
-- Lighter in the background: about 15 MB less memory after starting and 30 MB less after using the picker and
-  the settings, whose memory is given back when they close.
-- Starts a third faster, and the settings open about five times faster.
+- Starts a third faster.
+- Uses less memory in the background, and gives back what the picker and the settings used when you close them.
+- The settings open three to five times faster.
 - GNOME, Sway, Hyprland and other desktops where the shortcut runs `emojify`: the picker appears about 0.1 s
   sooner (installed with `install.sh`).
-- Plasma: opening the picker no longer runs three programs to read the keyboard's repeat settings.
+- Plasma: the picker opens a little faster.
 - Closing the settings during an update no longer causes an error in the log.
 
 ## 1.3.4
