@@ -1,10 +1,10 @@
 post_install() {
     udevadm control --reload 2>/dev/null
-    udevadm trigger --name-match=uinput 2>/dev/null
     modprobe uinput 2>/dev/null
+    udevadm trigger --subsystem-match=input --subsystem-match=misc 2>/dev/null
     cat <<'EOF'
 ==> Para terminar, ejecuta como tu usuario (no root):
-      systemctl --user enable --now ydotool.service emojify.service
+      systemctl --user enable --now emojify.service
       emojify --setup
     Luego pulsa Meta+. para abrir Emojify.
 EOF

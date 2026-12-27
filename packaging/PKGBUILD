@@ -34,7 +34,7 @@ package() {
         | install -Dm644 /dev/stdin "$pkgdir/usr/share/dbus-1/services/org.emojify.Emojify.service"
     sed "s|@EXEC@|$exec|g" packaging/emojify.desktop | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/emojify.desktop"
     QT_QPA_PLATFORM=offscreen python packaging/make_icons.py emojify/resources/emojify.png "$pkgdir/usr/share/icons/hicolor"
-    install -Dm644 packaging/60-emojify-uinput.rules "$pkgdir/usr/lib/udev/rules.d/60-emojify-uinput.rules"
+    install -Dm644 packaging/70-emojify-input.rules "$pkgdir/usr/lib/udev/rules.d/70-emojify-input.rules"
     echo uinput | install -Dm644 /dev/stdin "$pkgdir/usr/lib/modules-load.d/emojify-uinput.conf"
     install -Dm644 README.md "$pkgdir/usr/share/doc/emojify/README.md"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/emojify/LICENSE"
