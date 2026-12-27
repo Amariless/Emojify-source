@@ -22,7 +22,12 @@ SHORTCODE = 950  # ":sob:" typed exactly: above a name that merely starts with i
 CUSTOM, CUSTOM_PREFIX = 1050, 960  # the user's own words for an emoji win over everything but emoticons
 
 
+_ASCII = {c: chr(c).lower() if chr(c).isalnum() else " " for c in range(128)}
+
+
 def normalize(text: str) -> str:
+    if text.isascii():  # most keywords: the same result, much faster
+        return " ".join(text.translate(_ASCII).split())
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     out = []
     for ch in decomposed:
@@ -72,17 +77,25 @@ def distance(a: str, b: str, limit: int) -> int:
     return prev[-1]
 
 
+class _Normalized(dict):
+    """text -> normalize(text), interned. The same words repeat across emojis and languages."""
+
+    def __missing__(self, text: str) -> str:
+        out = self[text] = sys.intern(normalize(text))
+        return out
+
+
 class _Entry:
     # Tuples of interned strings: the index lives as long as the daemon, and sets/lists of
     # duplicated words were most of its memory.
     __slots__ = ("emoji", "names", "name_words", "keywords", "custom")
 
-    def __init__(self, emoji: Emoji, locales: list[str], custom: Iterable[str] = ()) -> None:
+    def __init__(self, emoji: Emoji, locales: list[str], custom: Iterable[str], norm: _Normalized) -> None:
         self.emoji = emoji
-        self.custom = tuple(dict.fromkeys(sys.intern(w) for c in custom if (w := normalize(c))))
-        self.names = tuple(dict.fromkeys(sys.intern(normalize(emoji.names[l])) for l in locales if l in emoji.names))
-        self.keywords = tuple(dict.fromkeys(sys.intern(normalize(k)) for k in (
-            *(k for l in locales for k in emoji.keywords.get(l, ())), *emoji.shortcodes) if normalize(k)))
+        self.custom = tuple(dict.fromkeys(w for c in custom if (w := norm[c])))
+        self.names = tuple(dict.fromkeys(norm[emoji.names[l]] for l in locales if l in emoji.names))
+        self.keywords = tuple(dict.fromkeys(w for k in (
+            *(k for l in locales for k in emoji.keywords.get(l, ())), *emoji.shortcodes) if (w := norm[k])))
         self.name_words = tuple(dict.fromkeys(sys.intern(w) for n in self.names for w in n.split()))
 
     def tokens(self) -> set[str]:
@@ -101,7 +114,8 @@ class SearchIndex:
 
     def set_locales(self, locales: list[str]) -> None:
         self.locales = list(locales) or ["en"]
-        self._entries = [_Entry(e, self.locales, self.custom.get(e.char, ())) for e in self._emojis]
+        norm = _Normalized()
+        self._entries = [_Entry(e, self.locales, self.custom.get(e.char, ()), norm) for e in self._emojis]
         postings: dict[str, list[int]] = defaultdict(list)
         for i, entry in enumerate(self._entries):
             for tok in entry.tokens():

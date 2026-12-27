@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 
+from PySide6.QtCore import QLocale, QStandardPaths, qVersion
 from PySide6.QtGui import QFont, QFontDatabase, QRawFont, QTextLayout
 
 from .. import paths
@@ -91,17 +93,57 @@ def supported(db: EmojiDB) -> set[str]:
         for text in (e.char, *e.tones.values()):
             if _single_glyph(text, font, raw):
                 ok.add(text)
-    try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        for old in cache.parent.glob("supported-*.json"):
-            old.unlink(missing_ok=True)
-        cache.write_text(json.dumps(sorted(ok), ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
+    _write_cache(cache, "supported-*.json", sorted(ok))
     return ok
 
 
+def _write_cache(cache: Path, older: str, data: object) -> None:
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        for old in cache.parent.glob(older):
+            old.unlink(missing_ok=True)
+        cache.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
 MISSING, COLOR = "missing", "color"
+
+
+def _font_stamp() -> str:
+    """Changes when fonts are installed, removed or updated, or the rules to choose them change."""
+    out = []
+    where = QStandardPaths.StandardLocation
+    for top in (*QStandardPaths.standardLocations(where.FontsLocation), str(paths.DATA_DIR / "fonts"),
+                *(f"{d}/fontconfig" for d in QStandardPaths.standardLocations(where.GenericConfigLocation)),
+                "/etc/fonts", "/var/cache/fontconfig"):
+        for folder, _subs, files in os.walk(top):
+            try:
+                out.append(f"{folder}:{os.stat(folder).st_mtime_ns}")
+                for f in files:
+                    if f.endswith(".conf"):  # with its real path: on NixOS every date is the same
+                        real = os.path.realpath(os.path.join(folder, f))
+                        out.append(f"{real}:{os.stat(real).st_mtime_ns}")
+            except OSError:
+                pass
+    return "|".join(sorted(out))
+
+
+def cached_text_problems(texts: list[str], family: str) -> dict[str, str]:
+    """text_problems(), from disk while the fonts are the same: drawing every kaomoji and symbol to find out
+    takes a third of the start and loads a dozen fallback fonts that then stay in memory."""
+    key = hashlib.sha1("\0".join((qVersion(), QLocale().name(), family, emoji_family(), _font_stamp(), *texts))
+                       .encode()).hexdigest()[:16]
+    cache = paths.CACHE_DIR / f"texts-{key}.json"
+    try:
+        found = json.loads(cache.read_text(encoding="utf-8"))
+        if isinstance(found, dict):
+            return found
+    except (OSError, ValueError):
+        pass
+    found = text_problems(texts, family)
+    _write_cache(cache, "texts-*.json", found)
+    return found
 
 
 def text_problems(texts: list[str], family: str, px: int = 24) -> dict[str, str]:

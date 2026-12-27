@@ -53,9 +53,10 @@ def drawable_sections(family: str) -> dict[str, Section]:
     """Kaomoji and symbols without what the fonts can't draw: no empty boxes, and no symbol that
     would come out as a color emoji (☝ ⚡ ⚓ with some fonts)."""
     out = {}
-    for key, sec in extras.sections().items():
-        problems = fontcheck.text_problems([e.char for e in sec.items], family)
-        bad = {t for t, why in problems.items() if why == fontcheck.MISSING or key == SYMBOLS}
+    sections = extras.sections()
+    problems = fontcheck.cached_text_problems([e.char for sec in sections.values() for e in sec.items], family)
+    for key, sec in sections.items():
+        bad = {t for t in sec.texts if problems.get(t) == fontcheck.MISSING or key == SYMBOLS and t in problems}
         if bad:
             log("hidden", key, "".join(sorted(bad)))
         items = [e for e in sec.items if e.char not in bad]

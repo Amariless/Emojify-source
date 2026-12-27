@@ -71,9 +71,11 @@ def test_saved_texts():
     p.hide()
 
 
-def test_drawable_sections_drop_what_fonts_cannot_draw():
+def test_drawable_sections_drop_what_fonts_cannot_draw(monkeypatch, tmp_path):
+    from emojify import paths
     from emojify.ui import fontcheck, picker
 
+    monkeypatch.setattr(paths, "CACHE_DIR", tmp_path)  # what it finds is kept on disk
     QApplication.instance() or QApplication([])
     real = fontcheck.text_problems
     fontcheck.text_problems = lambda texts, family, px=24: {
